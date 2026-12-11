@@ -115,6 +115,7 @@ class TerminalGame:
                 winner_total,
                 assignment,
                 scoring,
+                round_,
             )
             previous_scores = dict(scoring.player_round_scores)
             self.input.input("Press Enter to continue...")

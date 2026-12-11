@@ -72,10 +72,14 @@ def test_turn_state_marks_only_core_legal_cards_in_sorted_view():
 
     display.turn_state(east, 1, round_, Assignment(), Scoring())
 
-    hand_lines = [line for line in messages if "[" in line]
-    assert hand_lines == [
-        "* [1] 2♣",
-        "* [2] A♣",
-        "  [3] 7♠",
-        "  [4] K♥",
-    ]
+    assert len(messages) == 1
+    rendered = messages[0]
+    assert "TURN: EAST" in rendered
+    assert "1 [2♣] OK" in rendered
+    assert "2 [A♣] OK" in rendered
+    assert "3 [7♠] -" in rendered
+    assert "4 [K♥] -" in rendered
+    assert "NORTH" in rendered
+    assert "WEST" in rendered
+    assert "EAST <TURN>" in rendered
+    assert "SOUTH" in rendered
