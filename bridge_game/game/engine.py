@@ -8,6 +8,12 @@ from bridge_game.game.bidding import Bidding
 from bridge_game.game.contract_assignment import assign_contract_to_teams
 from bridge_game.game.game_state import GameState
 from bridge_game.game.round import Round
+from bridge_game.game.actions import (
+    ActionErrorCode,
+    ActionRequest,
+    ActionResult,
+    ActionType,
+)
 
 
 class GamePhase(Enum):
@@ -19,6 +25,8 @@ class GamePhase(Enum):
     TRICK_END = "trick_end"
     ROUND_SETTLEMENT = "round_settlement"
     ROUND_END = "round_end"
+    POST_ROUND = "post_round"
+    ROUND_CLEANUP = "round_cleanup"
     GAME_END = "game_end"
 
 
@@ -26,8 +34,8 @@ class GamePhase(Enum):
 class GameAction:
     """A small programmatic input boundary for the engine.
 
-    Network serialization is intentionally deferred to Phase 2.  The object
-    nevertheless gives Terminal and future clients one common action shape.
+    This is the backwards-compatible in-process action shape.  Network-safe
+    requests are represented by :class:`ActionRequest` below.
     """
 
     actor_id: object
@@ -46,9 +54,9 @@ class GameEngine:
 
     def __init__(self, players, teams, random_source=None):
         self.players = list(players)
-        self.teams = list(teams)
         self.random_source = random_source
-        self.game_state = GameState(self.players, self.teams)
+        self.game_state = GameState(self.players, teams)
+        self.teams = self.game_state.teams
 
         self.phase = GamePhase.ROUND_START
         self.bidding = None
@@ -56,6 +64,10 @@ class GameEngine:
         self.contract_assignment = None
         self.last_round_result = None
         self._deal_validated = False
+        self._state_revision = 0
+        self._processed_action_requests = {}
+        self._public_events = []
+        self._private_events = {}
 
     @property
     def current_player(self):
@@ -74,6 +86,33 @@ class GameEngine:
     def is_finished(self):
         return self.game_state.is_finished
 
+    @property
+    def state_revision(self):
+        return self._state_revision
+
+    @property
+    def is_game_end(self):
+        return self.phase == GamePhase.GAME_END
+
+    @property
+    def action_window(self):
+        if self.phase == GamePhase.BIDDING and self.bidding is not None:
+            return (
+                f"bidding:r{self.game_state.current_round_number}:"
+                f"turn{self.bidding.current_index}"
+            )
+        if self.phase == GamePhase.PLAYER_TURN and self.current_round is not None:
+            return (
+                f"play_card:r{self.game_state.current_round_number}:"
+                f"trick{len(self.current_round.completed_tricks) + 1}:"
+                f"player{self.current_round.current_player.player_id}"
+            )
+        if self.phase == GamePhase.ROUND_SETTLEMENT:
+            return f"round_settlement:r{self.game_state.current_round_number}"
+        if self.phase == GamePhase.POST_ROUND:
+            return f"post_round:r{self.game_state.current_round_number}"
+        return None
+
     def begin_round(self):
         """Deal a fresh round and open its bidding phase."""
         if self.game_state.is_finished:
@@ -88,11 +127,14 @@ class GameEngine:
             raise ValueError("A round is already in progress")
 
         self.deal_cards()
-        self.bidding = Bidding([player.player_id for player in self.players])
+        self.bidding = Bidding(
+            [player.player_id for player in self.game_state.players_in_seat_order()]
+        )
         self.current_round = None
         self.contract_assignment = None
         self.last_round_result = None
         self.phase = GamePhase.BIDDING
+        self._advance_revision()
         return self.bidding
 
     def deal_cards(self):
@@ -122,16 +164,26 @@ class GameEngine:
         self._validate_dealt_cards()
         self._deal_validated = True
         self.phase = GamePhase.ROUND_START
+        self._advance_revision()
 
     def submit_bid(self, player_id, bid: Bid):
         self._require_phase(GamePhase.BIDDING)
         self.bidding.make_bid(player_id, bid)
-        return self._open_contract_if_finished()
+        self._record_event(
+            "BID_ACCEPTED",
+            {"player_id": player_id, "bid": bid},
+        )
+        result = self._open_contract_if_finished()
+        self._advance_revision()
+        return result
 
     def pass_turn(self, player_id):
         self._require_phase(GamePhase.BIDDING)
         self.bidding.pass_turn(player_id)
-        return self._open_contract_if_finished()
+        self._record_event("PLAYER_PASSED", {"player_id": player_id})
+        result = self._open_contract_if_finished()
+        self._advance_revision()
+        return result
 
     def submit_action(self, action: GameAction):
         if action.action_type == "bid":
@@ -149,19 +201,29 @@ class GameEngine:
             raise ValueError("It is not this player's turn")
 
         winner = self.current_round.play_card(player, card)
+        self._record_event(
+            "CARD_PLAYED",
+            {"player_id": player_id, "card": card},
+        )
         if self._deal_validated:
             self._validate_active_cards()
 
         if winner is None:
             self.phase = GamePhase.PLAYER_TURN
+            self._advance_revision()
             return None
 
         self.phase = GamePhase.TRICK_END
         self.game_state.score_current_round_progress()
+        self._record_event(
+            "TRICK_COMPLETED",
+            {"winner_id": winner.player_id},
+        )
         if self.current_round.is_complete:
             self.phase = GamePhase.ROUND_SETTLEMENT
         else:
             self.phase = GamePhase.PLAYER_TURN
+        self._advance_revision()
         return winner
 
     def finish_round(self):
@@ -174,8 +236,278 @@ class GameEngine:
         self.last_round_result = result
         self.current_round = None
         self.contract_assignment = None
-        self.phase = GamePhase.GAME_END if self.is_finished else GamePhase.ROUND_END
+        self._record_event(
+            "ROUND_COMPLETED",
+            {"round_number": result.round_number},
+        )
+        self.phase = GamePhase.POST_ROUND if self.is_finished else GamePhase.ROUND_END
+        self._advance_revision()
         return result
+
+    def complete_post_round(self):
+        """Complete the empty, controlled post-round window.
+
+        Skill cards are not implemented in Phase 2.  The explicit boundary is
+        nevertheless required so a later internal effect can run before the
+        final result is announced.  Team/seat swaps are allowed while this
+        method has not yet been called.
+        """
+        if self.phase != GamePhase.POST_ROUND:
+            raise ValueError("Game is not in post-round phase")
+        self.phase = GamePhase.ROUND_CLEANUP
+        self.game_state.mark_game_end()
+        self.phase = GamePhase.GAME_END
+        final_result = self.game_state.final_result
+        from bridge_game.game.serialization import final_result_to_dict
+
+        self._record_event(
+            "GAME_COMPLETED",
+            {"final_result": final_result_to_dict(final_result)},
+        )
+        self._advance_revision()
+        return final_result
+
+    def build_player_view(self, player_id):
+        from bridge_game.game.player_view import build_player_view
+
+        return build_player_view(self, player_id)
+
+    def handle_action(self, authenticated_player_id, action_request):
+        """Validate and apply a client-shaped request.
+
+        ``authenticated_player_id`` is the trusted identity supplied by a
+        future session layer.  The request's optional actor_id is never used
+        as an authority source.
+        """
+        if isinstance(action_request, dict):
+            try:
+                action_request = ActionRequest.from_dict(action_request)
+            except (TypeError, ValueError):
+                action_request = None
+        elif isinstance(action_request, str):
+            try:
+                action_request = ActionRequest.from_json(action_request)
+            except (TypeError, ValueError):
+                action_request = None
+        if not isinstance(action_request, ActionRequest):
+            return self._action_failure(
+                None,
+                ActionErrorCode.INVALID_REQUEST,
+                "Action request must be an ActionRequest",
+            )
+
+        request_id = action_request.request_id
+        try:
+            self._player_by_id(authenticated_player_id)
+        except ValueError:
+            return self._action_failure(
+                request_id,
+                ActionErrorCode.UNKNOWN_PLAYER,
+                "Authenticated player does not belong to this game",
+            )
+
+        fingerprint = self._request_fingerprint(authenticated_player_id, action_request)
+        previous = self._processed_action_requests.get(request_id)
+        if previous is not None:
+            previous_fingerprint, previous_result = previous
+            if previous_fingerprint != fingerprint:
+                return self._action_failure(
+                    request_id,
+                    ActionErrorCode.REQUEST_ID_CONFLICT,
+                    "request_id was already used for different action data",
+                )
+            return previous_result
+        if (
+            action_request.actor_id is not None
+            and action_request.actor_id != authenticated_player_id
+        ):
+            result = self._action_failure(
+                request_id,
+                ActionErrorCode.ACTOR_MISMATCH,
+                "Request actor_id does not match authenticated player",
+            )
+            self._remember_action(request_id, fingerprint, result)
+            return result
+        if (
+            action_request.expected_action_window is not None
+            and action_request.expected_action_window != self.action_window
+        ):
+            result = self._action_failure(
+                request_id,
+                ActionErrorCode.STALE_ACTION_WINDOW,
+                "Action window is no longer current",
+            )
+            self._remember_action(request_id, fingerprint, result)
+            return result
+        if action_request.action_type not in ActionType.SUPPORTED:
+            result = self._action_failure(
+                request_id,
+                ActionErrorCode.INVALID_ACTION_TYPE,
+                "Action type is not enabled in this phase",
+            )
+            self._remember_action(request_id, fingerprint, result)
+            return result
+        if self.phase == GamePhase.GAME_END:
+            result = self._action_failure(
+                request_id,
+                ActionErrorCode.GAME_ENDED,
+                "Game has formally ended",
+            )
+            self._remember_action(request_id, fingerprint, result)
+            return result
+
+        event_start = len(self._public_events)
+
+        if action_request.action_type == ActionType.BID:
+            if self.phase != GamePhase.BIDDING:
+                return self._remember_and_return(
+                    request_id,
+                    fingerprint,
+                    ActionErrorCode.INVALID_PHASE,
+                    "BID is only accepted during bidding",
+                )
+            if self.current_player.player_id != authenticated_player_id:
+                return self._remember_and_return(
+                    request_id,
+                    fingerprint,
+                    ActionErrorCode.NOT_YOUR_TURN,
+                    "It is not this player's bidding turn",
+                )
+            try:
+                bid = self._bid_from_parameters(action_request.parameters)
+            except (TypeError, ValueError) as error:
+                return self._remember_and_return(
+                    request_id,
+                    fingerprint,
+                    ActionErrorCode.INVALID_BID,
+                    str(error),
+                )
+            try:
+                self.submit_bid(authenticated_player_id, bid)
+            except ValueError as error:
+                return self._remember_and_return(
+                    request_id,
+                    fingerprint,
+                    ActionErrorCode.INVALID_BID,
+                    str(error),
+                )
+        elif action_request.action_type == ActionType.PASS:
+            if self.phase != GamePhase.BIDDING:
+                return self._remember_and_return(
+                    request_id,
+                    fingerprint,
+                    ActionErrorCode.INVALID_PHASE,
+                    "PASS is only accepted during bidding",
+                )
+            if action_request.parameters:
+                return self._remember_and_return(
+                    request_id,
+                    fingerprint,
+                    ActionErrorCode.INVALID_REQUEST,
+                    "PASS does not accept parameters",
+                )
+            if self.current_player.player_id != authenticated_player_id:
+                return self._remember_and_return(
+                    request_id,
+                    fingerprint,
+                    ActionErrorCode.NOT_YOUR_TURN,
+                    "It is not this player's bidding turn",
+                )
+            try:
+                self.pass_turn(authenticated_player_id)
+            except ValueError as error:
+                return self._remember_and_return(
+                    request_id,
+                    fingerprint,
+                    ActionErrorCode.INVALID_PHASE,
+                    str(error),
+                )
+        else:  # PLAY_CARD
+            if self.phase != GamePhase.PLAYER_TURN:
+                return self._remember_and_return(
+                    request_id,
+                    fingerprint,
+                    ActionErrorCode.INVALID_PHASE,
+                    "PLAY_CARD is only accepted during a player turn",
+                )
+            if self.current_player.player_id != authenticated_player_id:
+                return self._remember_and_return(
+                    request_id,
+                    fingerprint,
+                    ActionErrorCode.NOT_YOUR_TURN,
+                    "It is not this player's card-play turn",
+                )
+            try:
+                card = self._card_from_parameters(action_request.parameters)
+            except (TypeError, ValueError) as error:
+                return self._remember_and_return(
+                    request_id,
+                    fingerprint,
+                    ActionErrorCode.INVALID_CARD,
+                    str(error),
+                )
+            try:
+                self.play_card(authenticated_player_id, card)
+            except ValueError as error:
+                return self._remember_and_return(
+                    request_id,
+                    fingerprint,
+                    ActionErrorCode.INVALID_CARD,
+                    str(error),
+                )
+
+        result = ActionResult(
+            request_id=request_id,
+            accepted=True,
+            error_code=None,
+            error_message=None,
+            state_revision=self.state_revision,
+            public_events=tuple(self._public_events[event_start:]),
+            private_events=tuple(self._private_events.get(authenticated_player_id, ())),
+        )
+        self._remember_action(request_id, fingerprint, result)
+        return result
+
+    def handle_action_json(self, authenticated_player_id, raw_json):
+        try:
+            request = ActionRequest.from_json(raw_json)
+        except (TypeError, ValueError):
+            return self._action_failure(
+                None,
+                ActionErrorCode.INVALID_REQUEST,
+                "Invalid ActionRequest JSON",
+            )
+        return self.handle_action(authenticated_player_id, request)
+
+    def seat_of(self, player_id):
+        return self.game_state.seat_of(player_id)
+
+    def team_of(self, player_id):
+        return self.game_state.team_of(player_id)
+
+    def team_score(self, team_or_id):
+        return self.game_state.team_score(team_or_id)
+
+    def team_trick_count(self, team_or_id):
+        return self.game_state.team_trick_count(team_or_id)
+
+    def swap_seats(self, player_a_id, player_b_id):
+        self._require_dynamic_operation_phase()
+        self.game_state.swap_seats(player_a_id, player_b_id)
+        self._refresh_contract_assignment()
+        self._advance_revision()
+
+    def swap_teams(self, player_a_id, player_b_id):
+        self._require_dynamic_operation_phase()
+        self.game_state.swap_teams(player_a_id, player_b_id)
+        self._refresh_contract_assignment()
+        self._advance_revision()
+
+    def swap_seats_and_teams(self, player_a_id, player_b_id):
+        self._require_dynamic_operation_phase()
+        self.game_state.swap_seats_and_teams(player_a_id, player_b_id)
+        self._refresh_contract_assignment()
+        self._advance_revision()
 
     def start_prepared_round(self, round_):
         """Attach an already prepared Round for tests or controlled callers."""
@@ -196,17 +528,20 @@ class GameEngine:
         self.bidding = None
         self._deal_validated = False
         self.phase = GamePhase.PLAYER_TURN
+        self._advance_revision()
         return round_
 
     def _open_contract_if_finished(self):
         if not self.bidding.finished:
             return None
         if not self.bidding.result.has_contract:
+            self._record_event("ALL_PLAYERS_PASSED", {})
             self.begin_round()
+            self._record_event("CARDS_REDEALT", {})
             return None
 
         round_ = Round(
-            self.players,
+            self.game_state.players_in_seat_order(),
             leader_index=self.game_state.current_round_number - 1,
         )
         round_.set_bidding_result(self.bidding.result)
@@ -220,6 +555,10 @@ class GameEngine:
         self.phase = GamePhase.PLAYER_TURN
         return round_
 
+    def _refresh_contract_assignment(self):
+        if self.current_round is not None and self.current_round.bidding_result is not None:
+            self.contract_assignment = self.game_state.current_contract_assignment
+
     def _player_by_id(self, player_id):
         matches = [player for player in self.players if player.player_id == player_id]
         if len(matches) != 1:
@@ -229,6 +568,114 @@ class GameEngine:
     def _require_phase(self, phase):
         if self.phase != phase:
             raise ValueError(f"Game is not in {phase.value} phase")
+
+    def _require_dynamic_operation_phase(self):
+        if self.phase == GamePhase.GAME_END:
+            raise ValueError("Game has formally ended")
+
+    def _advance_revision(self):
+        self._state_revision += 1
+
+    def _record_event(self, event_type, payload, recipient_player_id=None):
+        from bridge_game.game.events import GameEvent
+
+        event = GameEvent(
+            event_type=event_type,
+            payload=payload,
+            recipient_player_id=recipient_player_id,
+        )
+        if recipient_player_id is None:
+            self._public_events.append(event)
+        else:
+            events = self._private_events.setdefault(recipient_player_id, [])
+            events.append(event)
+            self._private_events[recipient_player_id] = events[-16:]
+        return event
+
+    def _action_failure(self, request_id, error_code, error_message):
+        return ActionResult(
+            request_id=request_id,
+            accepted=False,
+            error_code=error_code,
+            error_message=error_message,
+            state_revision=self.state_revision,
+        )
+
+    def _remember_action(self, request_id, fingerprint, result):
+        self._processed_action_requests[request_id] = (fingerprint, result)
+        return result
+
+    def _remember_and_return(self, request_id, fingerprint, error_code, message):
+        return self._remember_action(
+            request_id,
+            fingerprint,
+            self._action_failure(request_id, error_code, message),
+        )
+
+    def _request_fingerprint(self, authenticated_player_id, request):
+        import json
+
+        return json.dumps(
+            {
+                "authenticated_player_id": authenticated_player_id,
+                "request": request.to_dict(),
+            },
+            ensure_ascii=False,
+            sort_keys=True,
+            default=str,
+        )
+
+    @staticmethod
+    def _bid_from_parameters(parameters):
+        from collections.abc import Mapping
+        from bridge_game.game.bid import Strain
+
+        data = parameters.get("bid", parameters)
+        if not isinstance(data, Mapping):
+            raise TypeError("BID parameters must be an object")
+        if set(data) - {"level", "strain"}:
+            raise ValueError("BID contains unknown parameters")
+        strain_value = data.get("strain")
+        if not isinstance(strain_value, str):
+            raise ValueError("BID strain is required")
+        normalized = strain_value.strip().lower().replace(" ", "_")
+        strain = next(
+            (
+                candidate
+                for candidate in Strain
+                if candidate.name.lower() == normalized
+                or candidate.value == data.get("strain")
+            ),
+            None,
+        )
+        if strain is None:
+            raise ValueError("Unknown BID strain")
+        return Bid(data.get("level"), strain)
+
+    @staticmethod
+    def _card_from_parameters(parameters):
+        from collections.abc import Mapping
+        from bridge_game.cards.card import Card, Rank, Suit
+
+        data = parameters.get("card", parameters)
+        if not isinstance(data, Mapping):
+            raise TypeError("PLAY_CARD parameters must be an object")
+        if set(data) - {"suit", "rank"}:
+            raise ValueError("PLAY_CARD contains unknown parameters")
+        suit_value = data.get("suit")
+        rank_value = data.get("rank")
+        suit = next(
+            (
+                candidate for candidate in Suit
+                if candidate.value == suit_value
+                or candidate.name.lower() == str(suit_value).lower()
+            ),
+            None,
+        )
+        rank = next((candidate for candidate in Rank if candidate.value == rank_value), None)
+        if suit is None or rank is None:
+            raise ValueError("Card must contain a valid suit and rank")
+        return Card(suit, rank)
 
     def _validate_dealt_cards(self):
         cards = [card for player in self.players for card in player.hand.cards]

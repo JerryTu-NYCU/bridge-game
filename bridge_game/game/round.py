@@ -117,3 +117,31 @@ class Round:
         ) % len(self.players)
 
         return None
+
+    def apply_next_trick_seat_order(self, players, leader):
+        """Apply a new clockwise seat order before the next trick starts.
+
+        The completed trick history is intentionally untouched.  The leader
+        is rotated to index zero so the next trick's order is fixed even if
+        the game's seat mapping changes again later.
+        """
+        if self.is_complete:
+            raise ValueError("Cannot change trick order after the round is complete")
+        if self.current_trick.plays:
+            raise ValueError("Seat order can only change between tricks")
+        if len(players) != 4 or len({id(player) for player in players}) != 4:
+            raise ValueError("Round requires four unique players")
+        if set(id(player) for player in players) != set(id(player) for player in self.players):
+            raise ValueError("Seat order must contain the round players")
+        if leader not in players:
+            raise ValueError("Leader must be one of the round players")
+
+        ordered_players = list(players)
+        leader_index = ordered_players.index(leader)
+        self.players = (
+            ordered_players[leader_index:]
+            + ordered_players[:leader_index]
+        )
+        self.current_leader_index = 0
+        self.current_player_index = 0
+        self.current_trick = Trick(leader, trump=self.trump)

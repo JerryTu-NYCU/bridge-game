@@ -16,6 +16,8 @@ class RoundResult:
     player_round_scores: Mapping[object, int]
     contract_met: bool
     contract_bonus_awarded: bool
+    contract_snapshot: Mapping[str, object] | None = None
+    cumulative_scores_before_round: Mapping[object, int] | None = None
 
     def __post_init__(self):
         if not isinstance(self.contract_assignment, ContractAssignment):
@@ -41,6 +43,35 @@ class RoundResult:
             self,
             "player_round_scores",
             MappingProxyType(dict(self.player_round_scores)),
+        )
+        if self.contract_snapshot is None:
+            contract_snapshot = {
+                "bidder_id": self.contract_assignment.bidder_id,
+                "bidding_team_id": self.contract_assignment.bidding_team.team_id,
+                "bidding_team_player_ids": tuple(
+                    player.player_id
+                    for player in self.contract_assignment.bidding_team.members
+                ),
+                "opposing_team_id": self.contract_assignment.opposing_team.team_id,
+                "opposing_team_player_ids": tuple(
+                    player.player_id
+                    for player in self.contract_assignment.opposing_team.members
+                ),
+                "bid_level": self.contract_assignment.bid_level,
+                "strain": self.contract_assignment.strain,
+                "trump": self.trump,
+            }
+        else:
+            contract_snapshot = dict(self.contract_snapshot)
+        object.__setattr__(
+            self,
+            "contract_snapshot",
+            MappingProxyType(contract_snapshot),
+        )
+        object.__setattr__(
+            self,
+            "cumulative_scores_before_round",
+            MappingProxyType(dict(self.cumulative_scores_before_round or {})),
         )
 
     @property
@@ -94,6 +125,7 @@ def create_round_result(
     round_: Round,
     round_number: int,
     contract_assignment: ContractAssignment,
+    cumulative_scores=None,
 ) -> RoundResult:
     if len(round_.completed_tricks) != Round.TRICKS_PER_ROUND:
         raise ValueError("Round must contain exactly 13 completed tricks")
@@ -114,4 +146,5 @@ def create_round_result(
         player_round_scores=scoring.player_round_scores,
         contract_met=scoring.contract_met,
         contract_bonus_awarded=scoring.contract_bonus_awarded,
+        cumulative_scores_before_round=cumulative_scores,
     )

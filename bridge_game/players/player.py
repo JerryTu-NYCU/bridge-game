@@ -5,9 +5,23 @@ class Player:
     def __init__(self, player_id, name, position):
         self.player_id = player_id
         self.name = name
-        self.position = position
+        # The authoritative seat mapping lives in GameState.  This private
+        # value remains as a read-only compatibility projection for Terminal
+        # and older callers that read Player.position.
+        self._seat_id = position
         self.hand = Hand()
         self._score = 0
+
+    @property
+    def position(self):
+        return self._seat_id
+
+    @property
+    def seat_id(self):
+        return self._seat_id
+
+    def _set_seat(self, seat_id):
+        self._seat_id = seat_id
 
     @property
     def score(self):

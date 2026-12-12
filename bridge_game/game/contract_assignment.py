@@ -1,6 +1,7 @@
 from dataclasses import dataclass
 
 from bridge_game.game.bidding_result import BiddingResult
+from bridge_game.game.contract import bidding_result_to_trump
 from bridge_game.players.player import Player
 from bridge_game.players.team import Team
 
@@ -12,6 +13,23 @@ class ContractAssignment:
     opposing_team: Team
     bidding_team_target: int
     opposing_team_target: int
+    bidder_id: object
+    bid_level: int
+    strain: object
+    original_trump: object | None
+
+    @property
+    def declarer_id(self):
+        # The current game rule treats the highest bidder as the declarer.
+        return self.bidder_id
+
+    @property
+    def contract_level(self):
+        return self.bid_level
+
+    @property
+    def contract_strain(self):
+        return self.strain
 
 
 def assign_contract_to_teams(
@@ -50,4 +68,8 @@ def assign_contract_to_teams(
         opposing_team=opposing_team,
         bidding_team_target=result.bidder_target,
         opposing_team_target=result.opponent_target,
+        bidder_id=result.bidder_id,
+        bid_level=result.bid.level,
+        strain=result.bid.strain,
+        original_trump=bidding_result_to_trump(result),
     )

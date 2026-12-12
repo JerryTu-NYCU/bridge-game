@@ -3,6 +3,7 @@ from bridge_game.game.bidding import Bidding
 from bridge_game.game.contract_assignment import assign_contract_to_teams
 from bridge_game.game.game_state import GameState
 from bridge_game.game.engine import GameEngine
+from bridge_game.game.actions import ActionRequest, ActionType
 from bridge_game.game.round import Round
 from bridge_game.game.scoring import BaseScoringPolicy
 from bridge_game.players.player import Player
@@ -30,9 +31,10 @@ class TerminalGame:
         self.engine = GameEngine(self.players, self.teams)
         self.game_state = self.engine.game_state
         self.scoring_policy = BaseScoringPolicy()
+        self._request_number = 0
 
     def run(self):
-        while not self.game_state.is_finished:
+        while not self.engine.is_game_end:
             round_ = self._prepare_round()
             if self.engine.current_round is None:
                 self.engine.start_prepared_round(round_)
@@ -43,6 +45,9 @@ class TerminalGame:
             if not self.game_state.is_finished:
                 self.input.input("Press Enter to start the next round...")
                 self.clear()
+
+            if self.engine.phase.value == "post_round":
+                self.engine.complete_post_round()
 
         final_result = self.game_state.final_result
         self.display.final_result(final_result, self.players, self.teams)
@@ -68,8 +73,8 @@ class TerminalGame:
                 self.input.take_bidding_turn(
                     bidding,
                     player,
-                    bid_fn=self.engine.submit_bid,
-                    pass_fn=self.engine.pass_turn,
+                    bid_fn=self._submit_bid,
+                    pass_fn=self._submit_pass,
                 )
                 self.clear()
             if bidding.result.has_contract:
@@ -95,7 +100,7 @@ class TerminalGame:
             winner = self.input.choose_and_play_card(
                 round_,
                 player,
-                play_fn=lambda card: self.engine.play_card(player.player_id, card),
+                play_fn=lambda card: self._submit_card(player.player_id, card),
             )
             self.clear()
             if winner is None:
@@ -106,7 +111,10 @@ class TerminalGame:
                 scoring.player_round_scores[winner.player_id]
                 - previous_scores[winner.player_id]
             )
-            winner_total = winner.score
+            winner_total = (
+                winner.score
+                + scoring.player_round_scores[winner.player_id]
+            )
             self.display.trick_result(
                 round_.completed_tricks[-1],
                 winner,
@@ -123,3 +131,54 @@ class TerminalGame:
     @staticmethod
     def _clear_screen():
         print("\033[2J\033[H", end="", flush=True)
+
+    def _next_request_id(self):
+        self._request_number += 1
+        return f"terminal-{self._request_number}"
+
+    def _submit_bid(self, player_id, bid):
+        result = self.engine.handle_action(
+            player_id,
+            ActionRequest(
+                request_id=self._next_request_id(),
+                action_type=ActionType.BID,
+                parameters={"level": bid.level, "strain": bid.strain.name.lower()},
+                expected_action_window=self.engine.action_window,
+            ),
+        )
+        if not result.accepted:
+            raise ValueError(result.error_message)
+        return result
+
+    def _submit_pass(self, player_id):
+        result = self.engine.handle_action(
+            player_id,
+            ActionRequest(
+                request_id=self._next_request_id(),
+                action_type=ActionType.PASS,
+                expected_action_window=self.engine.action_window,
+            ),
+        )
+        if not result.accepted:
+            raise ValueError(result.error_message)
+        return result
+
+    def _submit_card(self, player_id, card):
+        result = self.engine.handle_action(
+            player_id,
+            ActionRequest(
+                request_id=self._next_request_id(),
+                action_type=ActionType.PLAY_CARD,
+                parameters={
+                    "card": {"suit": card.suit.value, "rank": card.rank.value}
+                },
+                expected_action_window=self.engine.action_window,
+            ),
+        )
+        if not result.accepted:
+            raise ValueError(result.error_message)
+        if self.engine.current_round.completed_tricks:
+            last_trick = self.engine.current_round.completed_tricks[-1]
+            if last_trick.is_complete:
+                return last_trick.winner()
+        return None

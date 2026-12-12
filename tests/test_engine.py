@@ -58,6 +58,8 @@ def test_engine_completes_four_rounds_without_terminal_io():
         if round_number < 3:
             assert engine.phase == GamePhase.ROUND_END
 
+    assert engine.phase == GamePhase.POST_ROUND
+    engine.complete_post_round()
     assert engine.phase == GamePhase.GAME_END
     assert engine.is_finished
     assert len(engine.game_state.round_results) == 4

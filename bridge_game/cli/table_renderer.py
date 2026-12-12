@@ -71,6 +71,7 @@ class TerminalTableRenderer:
             )
         )
         defending_tricks = len(round_.completed_tricks) - contract_tricks
+        round_scores = getattr(scoring, "player_round_scores", {})
         team_line = (
             f"Your team tricks: {contract_tricks} / {assignment.bidding_team_target}"
             if player in assignment.bidding_team
@@ -89,7 +90,8 @@ class TerminalTableRenderer:
             ),
             self._info_line(
                 f"Bidder: {assignment.bidder.name}",
-                f"{team_line} | Total score: {player.score}",
+                f"{team_line} | Total score: "
+                f"{player.score + round_scores.get(player.player_id, 0)}",
             ),
             self._info_line(
                 f"Lead suit: {round_.current_trick.lead_suit.value if round_.current_trick.lead_suit else 'None'}",
