@@ -18,10 +18,21 @@ from bridge_game.game.actions import (
 
 class GamePhase(Enum):
     ROUND_START = "round_start"
+    SKILL_OFFER = "skill_offer"
+    SKILL_SELECTION = "skill_selection"
     DEAL = "deal"
+    PRE_BIDDING = "pre_bidding"
     BIDDING = "bidding"
+    BEFORE_BID = "before_bid"
+    BID_COMMITTED = "bid_committed"
+    BIDDING_END = "bidding_end"
+    POST_BIDDING = "post_bidding"
     TRICK_START = "trick_start"
+    BEFORE_PLAY = "before_play"
+    PLAY_ATTEMPT = "play_attempt"
+    CARD_COMMITTED = "card_committed"
     PLAYER_TURN = "player_turn"
+    TRICK_RESOLVE = "trick_resolve"
     TRICK_END = "trick_end"
     ROUND_SETTLEMENT = "round_settlement"
     ROUND_END = "round_end"
@@ -52,7 +63,14 @@ class GameEngine:
         for rank in Rank
     )
 
-    def __init__(self, players, teams, random_source=None):
+    def __init__(
+        self,
+        players,
+        teams,
+        random_source=None,
+        skills_enabled=False,
+        skill_registry=None,
+    ):
         self.players = list(players)
         self.random_source = random_source
         self.game_state = GameState(self.players, teams)
@@ -65,9 +83,21 @@ class GameEngine:
         self.last_round_result = None
         self._deal_validated = False
         self._state_revision = 0
+        self._bidding_attempt = 0
         self._processed_action_requests = {}
         self._public_events = []
         self._private_events = {}
+        from bridge_game.skills.engine import SkillEngine
+
+        self.skills_enabled = bool(skills_enabled)
+        self.skill_engine = SkillEngine(
+            [player.player_id for player in self.players],
+            random_source=random_source,
+            enabled=self.skills_enabled,
+            registry=skill_registry,
+        )
+        self._skill_public_seen = set()
+        self._skill_private_seen = set()
 
     @property
     def current_player(self):
@@ -96,10 +126,15 @@ class GameEngine:
 
     @property
     def action_window(self):
+        skill_window = self.skill_engine.action_window
+        if skill_window is not None:
+            return skill_window
+        if self.phase in {GamePhase.SKILL_OFFER, GamePhase.SKILL_SELECTION}:
+            return None
         if self.phase == GamePhase.BIDDING and self.bidding is not None:
             return (
                 f"bidding:r{self.game_state.current_round_number}:"
-                f"turn{self.bidding.current_index}"
+                f"a{self._bidding_attempt}:turn{self.bidding.current_index}"
             )
         if self.phase == GamePhase.PLAYER_TURN and self.current_round is not None:
             return (
@@ -126,16 +161,22 @@ class GameEngine:
         if self.phase not in {GamePhase.ROUND_START, GamePhase.ROUND_END} and not can_restart_bidding:
             raise ValueError("A round is already in progress")
 
-        self.deal_cards()
-        self.bidding = Bidding(
-            [player.player_id for player in self.game_state.players_in_seat_order()]
-        )
         self.current_round = None
         self.contract_assignment = None
         self.last_round_result = None
-        self.phase = GamePhase.BIDDING
-        self._advance_revision()
-        return self.bidding
+        if self.skills_enabled:
+            self.phase = GamePhase.SKILL_OFFER
+            self.skill_engine.start_round(self.game_state.current_round_number)
+            self._sync_skill_events()
+            self.phase = GamePhase.SKILL_SELECTION
+            self._record_event(
+                "SKILL_OFFER_STARTED",
+                {"round_number": self.game_state.current_round_number},
+            )
+            self._advance_revision()
+            return None
+        self.deal_cards()
+        return self._start_bidding_after_deal()
 
     def deal_cards(self):
         """Clear existing hands and deal one complete standard deck."""
@@ -149,6 +190,7 @@ class GameEngine:
             GamePhase.ROUND_START,
             GamePhase.ROUND_END,
             GamePhase.DEAL,
+            GamePhase.SKILL_SELECTION,
         } and not can_restart_bidding:
             raise ValueError("Cards cannot be dealt during an active game phase")
 
@@ -166,9 +208,32 @@ class GameEngine:
         self.phase = GamePhase.ROUND_START
         self._advance_revision()
 
+    def _start_bidding_after_deal(self):
+        self._bidding_attempt += 1
+        self.bidding = Bidding(
+            [player.player_id for player in self.game_state.players_in_seat_order()]
+        )
+        self.phase = GamePhase.PRE_BIDDING
+        self._record_event(
+            "PRE_BIDDING",
+            {"round_number": self.game_state.current_round_number},
+        )
+        self.phase = GamePhase.BIDDING
+        self._advance_revision()
+        return self.bidding
+
+    def _complete_skill_selection(self):
+        self.deal_cards()
+        self._record_event(
+            "SKILL_SELECTION_FINISHED",
+            {"round_number": self.game_state.current_round_number},
+        )
+        return self._start_bidding_after_deal()
+
     def submit_bid(self, player_id, bid: Bid):
         self._require_phase(GamePhase.BIDDING)
         self.bidding.make_bid(player_id, bid)
+        self._resolve_skill_event("BEFORE_BID", "BID_COMMITTED", {"player_id": player_id})
         self._record_event(
             "BID_ACCEPTED",
             {"player_id": player_id, "bid": bid},
@@ -180,6 +245,7 @@ class GameEngine:
     def pass_turn(self, player_id):
         self._require_phase(GamePhase.BIDDING)
         self.bidding.pass_turn(player_id)
+        self._resolve_skill_event("BEFORE_BID", "BID_COMMITTED", {"player_id": player_id, "pass": True})
         self._record_event("PLAYER_PASSED", {"player_id": player_id})
         result = self._open_contract_if_finished()
         self._advance_revision()
@@ -200,7 +266,17 @@ class GameEngine:
         if self.current_round.current_player is not player:
             raise ValueError("It is not this player's turn")
 
+        self._resolve_skill_event(
+            "BEFORE_PLAY",
+            "PLAY_ATTEMPT",
+            {"player_id": player_id, "card": card},
+        )
         winner = self.current_round.play_card(player, card)
+        self._resolve_skill_event(
+            "PLAY_ATTEMPT",
+            "CARD_COMMITTED",
+            {"player_id": player_id, "card": card},
+        )
         self._record_event(
             "CARD_PLAYED",
             {"player_id": player_id, "card": card},
@@ -219,6 +295,11 @@ class GameEngine:
             "TRICK_COMPLETED",
             {"winner_id": winner.player_id},
         )
+        self._resolve_skill_event(
+            "TRICK_END",
+            "TRICK_RESOLVE",
+            {"winner_id": winner.player_id},
+        )
         if self.current_round.is_complete:
             self.phase = GamePhase.ROUND_SETTLEMENT
         else:
@@ -232,8 +313,20 @@ class GameEngine:
                 self._require_phase(GamePhase.ROUND_SETTLEMENT)
             self.phase = GamePhase.ROUND_SETTLEMENT
         self._require_phase(GamePhase.ROUND_SETTLEMENT)
+        self._resolve_skill_event(
+            "ROUND_SETTLEMENT",
+            "ROUND_SETTLEMENT",
+            {"round_number": self.game_state.current_round_number},
+        )
         result = self.game_state.complete_current_round()
         self.last_round_result = result
+        if self.skills_enabled:
+            self.skill_engine.settle_reward(
+                result.contract_met,
+                result.contract_assignment.bidder_id,
+            )
+            self.skill_engine.end_round()
+            self._sync_skill_events()
         self.current_round = None
         self.contract_assignment = None
         self._record_event(
@@ -247,13 +340,20 @@ class GameEngine:
     def complete_post_round(self):
         """Complete the empty, controlled post-round window.
 
-        Skill cards are not implemented in Phase 2.  The explicit boundary is
-        nevertheless required so a later internal effect can run before the
-        final result is announced.  Team/seat swaps are allowed while this
-        method has not yet been called.
+        The explicit boundary lets the optional SkillEngine complete trusted
+        post-round work before the final result is announced. Team/seat swaps
+        are allowed while this method has not yet been called.
         """
         if self.phase != GamePhase.POST_ROUND:
             raise ValueError("Game is not in post-round phase")
+        if self.skills_enabled:
+            self._resolve_skill_event(
+                "POST_ROUND",
+                "POST_ROUND",
+                {"round_number": self.game_state.current_round_number},
+            )
+            self.skill_engine.end_round()
+            self._sync_skill_events()
         self.phase = GamePhase.ROUND_CLEANUP
         self.game_state.mark_game_end()
         self.phase = GamePhase.GAME_END
@@ -267,10 +367,10 @@ class GameEngine:
         self._advance_revision()
         return final_result
 
-    def build_player_view(self, player_id):
+    def build_player_view(self, player_id, include_events=False):
         from bridge_game.game.player_view import build_player_view
 
-        return build_player_view(self, player_id)
+        return build_player_view(self, player_id, include_events=include_events)
 
     def handle_action(self, authenticated_player_id, action_request):
         """Validate and apply a client-shaped request.
@@ -307,7 +407,8 @@ class GameEngine:
             )
 
         fingerprint = self._request_fingerprint(authenticated_player_id, action_request)
-        previous = self._processed_action_requests.get(request_id)
+        request_key = (authenticated_player_id, request_id)
+        previous = self._processed_action_requests.get(request_key)
         if previous is not None:
             previous_fingerprint, previous_result = previous
             if previous_fingerprint != fingerprint:
@@ -326,7 +427,23 @@ class GameEngine:
                 ActionErrorCode.ACTOR_MISMATCH,
                 "Request actor_id does not match authenticated player",
             )
-            self._remember_action(request_id, fingerprint, result)
+            self._remember_action(request_key, fingerprint, result)
+            return result
+        is_shared_skill_submission = action_request.action_type in {
+            ActionType.SELECT_SKILL,
+            ActionType.SUBMIT_SECRET_CHOICE,
+        }
+        if (
+            action_request.expected_state_revision is not None
+            and action_request.expected_state_revision != self.state_revision
+            and not is_shared_skill_submission
+        ):
+            result = self._action_failure(
+                request_id,
+                ActionErrorCode.STALE_STATE_REVISION,
+                "State revision is no longer current",
+            )
+            self._remember_action(request_key, fingerprint, result)
             return result
         if (
             action_request.expected_action_window is not None
@@ -337,7 +454,7 @@ class GameEngine:
                 ActionErrorCode.STALE_ACTION_WINDOW,
                 "Action window is no longer current",
             )
-            self._remember_action(request_id, fingerprint, result)
+            self._remember_action(request_key, fingerprint, result)
             return result
         if action_request.action_type not in ActionType.SUPPORTED:
             result = self._action_failure(
@@ -345,7 +462,7 @@ class GameEngine:
                 ActionErrorCode.INVALID_ACTION_TYPE,
                 "Action type is not enabled in this phase",
             )
-            self._remember_action(request_id, fingerprint, result)
+            self._remember_action(request_key, fingerprint, result)
             return result
         if self.phase == GamePhase.GAME_END:
             result = self._action_failure(
@@ -353,22 +470,123 @@ class GameEngine:
                 ActionErrorCode.GAME_ENDED,
                 "Game has formally ended",
             )
-            self._remember_action(request_id, fingerprint, result)
+            self._remember_action(request_key, fingerprint, result)
             return result
 
         event_start = len(self._public_events)
 
-        if action_request.action_type == ActionType.BID:
+        if action_request.action_type in {
+            ActionType.SELECT_SKILL,
+            ActionType.SUBMIT_SECRET_CHOICE,
+        }:
+            if not self.skills_enabled or self.phase != GamePhase.SKILL_SELECTION:
+                return self._remember_and_return(
+                    request_key,
+                    fingerprint,
+                    ActionErrorCode.SKILL_NOT_AVAILABLE,
+                    "Skill selection is not active",
+                )
+            instance_id = action_request.parameters.get(
+                "instance_id",
+                action_request.parameters.get("skill_instance_id"),
+            )
+            window_id = action_request.parameters.get(
+                "window_id",
+                self.skill_engine.selection_window_id,
+            )
+            try:
+                complete = self.skill_engine.submit_selection(
+                    authenticated_player_id,
+                    window_id,
+                    instance_id,
+                )
+                if complete:
+                    self._complete_skill_selection()
+                else:
+                    # Shared submissions intentionally advance the server
+                    # revision without invalidating other participants' old
+                    # revisions; their window_id remains authoritative.
+                    self._advance_revision()
+            except (TypeError, ValueError) as error:
+                return self._remember_and_return(
+                    request_key,
+                    fingerprint,
+                    ActionErrorCode.INVALID_SKILL_CHOICE,
+                    str(error),
+                )
+        elif action_request.action_type == ActionType.USE_SKILL:
+            if not self.skills_enabled:
+                return self._remember_and_return(
+                    request_key,
+                    fingerprint,
+                    ActionErrorCode.SKILL_NOT_AVAILABLE,
+                    "Skill mode is disabled",
+                )
+            try:
+                window_id = action_request.parameters.get("window_id", self.action_window)
+                instance_id = action_request.parameters.get(
+                    "instance_id",
+                    action_request.parameters.get("skill_instance_id"),
+                )
+                parameters = action_request.parameters.get("skill_parameters", {})
+                self.skill_engine.use_skill(
+                    authenticated_player_id,
+                    window_id,
+                    instance_id,
+                    parameters,
+                )
+                self._advance_revision()
+            except ValueError as error:
+                return self._remember_and_return(
+                    request_key,
+                    fingerprint,
+                    ActionErrorCode.SKILL_UNIMPLEMENTED
+                    if "not implemented" in str(error).lower()
+                    else ActionErrorCode.INVALID_SKILL,
+                    str(error),
+                )
+        elif action_request.action_type == ActionType.SKIP_SKILL:
+            if not self.skills_enabled:
+                return self._remember_and_return(
+                    request_key,
+                    fingerprint,
+                    ActionErrorCode.SKILL_NOT_AVAILABLE,
+                    "Skill mode is disabled",
+                )
+            try:
+                self.skill_engine.skip_skill(
+                    authenticated_player_id,
+                    action_request.parameters.get("window_id", self.action_window),
+                )
+                self._advance_revision()
+            except (TypeError, ValueError) as error:
+                return self._remember_and_return(
+                    request_key,
+                    fingerprint,
+                    ActionErrorCode.INVALID_SKILL,
+                    str(error),
+                )
+        elif action_request.action_type in {
+            ActionType.SKILL_RESPONSE,
+            ActionType.REPLAY_CARD,
+        }:
+            return self._remember_and_return(
+                request_key,
+                fingerprint,
+                ActionErrorCode.INVALID_ACTION_TYPE,
+                f"{action_request.action_type} is reserved for a later skill phase",
+            )
+        elif action_request.action_type == ActionType.BID:
             if self.phase != GamePhase.BIDDING:
                 return self._remember_and_return(
-                    request_id,
+                    request_key,
                     fingerprint,
                     ActionErrorCode.INVALID_PHASE,
                     "BID is only accepted during bidding",
                 )
             if self.current_player.player_id != authenticated_player_id:
                 return self._remember_and_return(
-                    request_id,
+                    request_key,
                     fingerprint,
                     ActionErrorCode.NOT_YOUR_TURN,
                     "It is not this player's bidding turn",
@@ -377,7 +595,7 @@ class GameEngine:
                 bid = self._bid_from_parameters(action_request.parameters)
             except (TypeError, ValueError) as error:
                 return self._remember_and_return(
-                    request_id,
+                    request_key,
                     fingerprint,
                     ActionErrorCode.INVALID_BID,
                     str(error),
@@ -386,7 +604,7 @@ class GameEngine:
                 self.submit_bid(authenticated_player_id, bid)
             except ValueError as error:
                 return self._remember_and_return(
-                    request_id,
+                    request_key,
                     fingerprint,
                     ActionErrorCode.INVALID_BID,
                     str(error),
@@ -394,21 +612,21 @@ class GameEngine:
         elif action_request.action_type == ActionType.PASS:
             if self.phase != GamePhase.BIDDING:
                 return self._remember_and_return(
-                    request_id,
+                    request_key,
                     fingerprint,
                     ActionErrorCode.INVALID_PHASE,
                     "PASS is only accepted during bidding",
                 )
             if action_request.parameters:
                 return self._remember_and_return(
-                    request_id,
+                    request_key,
                     fingerprint,
                     ActionErrorCode.INVALID_REQUEST,
                     "PASS does not accept parameters",
                 )
             if self.current_player.player_id != authenticated_player_id:
                 return self._remember_and_return(
-                    request_id,
+                    request_key,
                     fingerprint,
                     ActionErrorCode.NOT_YOUR_TURN,
                     "It is not this player's bidding turn",
@@ -417,7 +635,7 @@ class GameEngine:
                 self.pass_turn(authenticated_player_id)
             except ValueError as error:
                 return self._remember_and_return(
-                    request_id,
+                    request_key,
                     fingerprint,
                     ActionErrorCode.INVALID_PHASE,
                     str(error),
@@ -425,14 +643,14 @@ class GameEngine:
         else:  # PLAY_CARD
             if self.phase != GamePhase.PLAYER_TURN:
                 return self._remember_and_return(
-                    request_id,
+                    request_key,
                     fingerprint,
                     ActionErrorCode.INVALID_PHASE,
                     "PLAY_CARD is only accepted during a player turn",
                 )
             if self.current_player.player_id != authenticated_player_id:
                 return self._remember_and_return(
-                    request_id,
+                    request_key,
                     fingerprint,
                     ActionErrorCode.NOT_YOUR_TURN,
                     "It is not this player's card-play turn",
@@ -441,7 +659,7 @@ class GameEngine:
                 card = self._card_from_parameters(action_request.parameters)
             except (TypeError, ValueError) as error:
                 return self._remember_and_return(
-                    request_id,
+                    request_key,
                     fingerprint,
                     ActionErrorCode.INVALID_CARD,
                     str(error),
@@ -450,12 +668,13 @@ class GameEngine:
                 self.play_card(authenticated_player_id, card)
             except ValueError as error:
                 return self._remember_and_return(
-                    request_id,
+                    request_key,
                     fingerprint,
                     ActionErrorCode.INVALID_CARD,
                     str(error),
                 )
 
+        self._sync_skill_events()
         result = ActionResult(
             request_id=request_id,
             accepted=True,
@@ -465,7 +684,7 @@ class GameEngine:
             public_events=tuple(self._public_events[event_start:]),
             private_events=tuple(self._private_events.get(authenticated_player_id, ())),
         )
-        self._remember_action(request_id, fingerprint, result)
+        self._remember_action(request_key, fingerprint, result)
         return result
 
     def handle_action_json(self, authenticated_player_id, raw_json):
@@ -536,7 +755,11 @@ class GameEngine:
             return None
         if not self.bidding.result.has_contract:
             self._record_event("ALL_PLAYERS_PASSED", {})
-            self.begin_round()
+            # A full-pass redeal is a new bidding attempt inside the same
+            # round.  Skill candidates, rewards and held skills are not
+            # recreated here.
+            self.deal_cards()
+            self._start_bidding_after_deal()
             self._record_event("CARDS_REDEALT", {})
             return None
 
@@ -551,6 +774,14 @@ class GameEngine:
             round_.bidding_result,
             self.players,
             self.teams,
+        )
+        self.phase = GamePhase.POST_BIDDING
+        self._record_event(
+            "BIDDING_END",
+            {
+                "round_number": self.game_state.current_round_number,
+                "bidder_id": round_.bidding_result.bidder_id,
+            },
         )
         self.phase = GamePhase.PLAYER_TURN
         return round_
@@ -592,6 +823,31 @@ class GameEngine:
             self._private_events[recipient_player_id] = events[-16:]
         return event
 
+    def _sync_skill_events(self):
+        """Forward SkillEngine events through the existing event channels."""
+        for event in self.skill_engine.public_events:
+            marker = id(event)
+            if marker in self._skill_public_seen:
+                continue
+            self._skill_public_seen.add(marker)
+            self._public_events.append(event)
+        for player_id, events in self.skill_engine.private_events.items():
+            target = self._private_events.setdefault(player_id, [])
+            for event in events:
+                marker = id(event)
+                if marker in self._skill_private_seen:
+                    continue
+                self._skill_private_seen.add(marker)
+                target.append(event)
+            self._private_events[player_id] = target[-16:]
+
+    def _resolve_skill_event(self, phase, event_type, payload=None):
+        if not self.skills_enabled:
+            return ()
+        results = self.skill_engine.resolve_event(phase, event_type, payload)
+        self._sync_skill_events()
+        return results
+
     def _action_failure(self, request_id, error_code, error_message):
         return ActionResult(
             request_id=request_id,
@@ -601,15 +857,15 @@ class GameEngine:
             state_revision=self.state_revision,
         )
 
-    def _remember_action(self, request_id, fingerprint, result):
-        self._processed_action_requests[request_id] = (fingerprint, result)
+    def _remember_action(self, request_key, fingerprint, result):
+        self._processed_action_requests[request_key] = (fingerprint, result)
         return result
 
-    def _remember_and_return(self, request_id, fingerprint, error_code, message):
+    def _remember_and_return(self, request_key, fingerprint, error_code, message):
         return self._remember_action(
-            request_id,
+            request_key,
             fingerprint,
-            self._action_failure(request_id, error_code, message),
+            self._action_failure(request_key[1], error_code, message),
         )
 
     def _request_fingerprint(self, authenticated_player_id, request):

@@ -1,10 +1,5 @@
-from bridge_game.cards.deck import Deck
-from bridge_game.game.bidding import Bidding
-from bridge_game.game.contract_assignment import assign_contract_to_teams
-from bridge_game.game.game_state import GameState
 from bridge_game.game.engine import GameEngine
 from bridge_game.game.actions import ActionRequest, ActionType
-from bridge_game.game.round import Round
 from bridge_game.game.scoring import BaseScoringPolicy
 from bridge_game.players.player import Player
 from bridge_game.players.team import Team
@@ -14,7 +9,13 @@ from bridge_game.cli.terminal_input import TerminalInput
 
 
 class TerminalGame:
-    def __init__(self, terminal_input=None, display=None, clear_fn=None):
+    def __init__(
+        self,
+        terminal_input=None,
+        display=None,
+        clear_fn=None,
+        skills_enabled=False,
+    ):
         self.input = terminal_input or TerminalInput()
         self.display = display or TerminalDisplay()
         self.clear = clear_fn or self._clear_screen
@@ -28,7 +29,12 @@ class TerminalGame:
             Team("North / South", self.players[0], self.players[2]),
             Team("East / West", self.players[1], self.players[3]),
         ]
-        self.engine = GameEngine(self.players, self.teams)
+        self.skills_enabled = bool(skills_enabled)
+        self.engine = GameEngine(
+            self.players,
+            self.teams,
+            skills_enabled=self.skills_enabled,
+        )
         self.game_state = self.engine.game_state
         self.scoring_policy = BaseScoringPolicy()
         self._request_number = 0
@@ -55,8 +61,51 @@ class TerminalGame:
 
     def _prepare_round(self):
         self.engine.begin_round()
-        bidding_result = self._run_bidding()
+        if self.skills_enabled:
+            self._run_skill_selection()
+        self._run_bidding()
         return self.engine.current_round
+
+    def _run_skill_selection(self):
+        """Sequential adapter for the server-authoritative secret window."""
+        while self.engine.phase.value == "skill_selection":
+            for player in self.players:
+                view = self.engine.build_player_view(player.player_id).to_dict()
+                if "SELECT_SKILL" not in view.get("skill_actions", ()):
+                    continue
+                candidates = view.get("skill_candidates", ())
+                while True:
+                    self.clear()
+                    self.display.output(
+                        f"{player.name}: choose one private skill card"
+                    )
+                    for index, candidate in enumerate(candidates, start=1):
+                        self.display.output(
+                            f"{index}. {candidate.get('name')} "
+                            f"[{candidate.get('instance_id')}]"
+                        )
+                    try:
+                        selected = int(self.input.input("Skill card number: ").strip())
+                        if not 1 <= selected <= len(candidates):
+                            raise ValueError("skill card number is out of range")
+                        result = self.engine.handle_action(
+                            player.player_id,
+                            ActionRequest(
+                                request_id=self._next_request_id(),
+                                action_type=ActionType.SELECT_SKILL,
+                                parameters={
+                                    "window_id": view["action_window"],
+                                    "instance_id": candidates[selected - 1]["instance_id"],
+                                },
+                                expected_action_window=view["action_window"],
+                                expected_state_revision=view.get("state_revision"),
+                            ),
+                        )
+                        if not result.accepted:
+                            raise ValueError(result.error_message)
+                        break
+                    except (ValueError, TypeError) as error:
+                        self.display.output(f"Invalid skill choice: {error}")
 
     def _deal_cards(self):
         self.engine.deal_cards()
@@ -97,6 +146,10 @@ class TerminalGame:
                 assignment,
                 scoring,
             )
+            if self.skills_enabled:
+                self.display.skill_state(
+                    self.engine.build_player_view(player.player_id).to_dict()
+                )
             winner = self.input.choose_and_play_card(
                 round_,
                 player,

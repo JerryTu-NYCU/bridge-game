@@ -9,8 +9,24 @@ class ActionType:
     BID = "BID"
     PASS = "PASS"
     PLAY_CARD = "PLAY_CARD"
+    SELECT_SKILL = "SELECT_SKILL"
+    USE_SKILL = "USE_SKILL"
+    SKIP_SKILL = "SKIP_SKILL"
+    SUBMIT_SECRET_CHOICE = "SUBMIT_SECRET_CHOICE"
+    SKILL_RESPONSE = "SKILL_RESPONSE"
+    REPLAY_CARD = "REPLAY_CARD"
 
-    SUPPORTED = frozenset({BID, PASS, PLAY_CARD})
+    SUPPORTED = frozenset({
+        BID,
+        PASS,
+        PLAY_CARD,
+        SELECT_SKILL,
+        USE_SKILL,
+        SKIP_SKILL,
+        SUBMIT_SECRET_CHOICE,
+        SKILL_RESPONSE,
+        REPLAY_CARD,
+    })
 
 
 class ActionErrorCode:
@@ -27,6 +43,11 @@ class ActionErrorCode:
     DUPLICATE_REQUEST = "DUPLICATE_REQUEST"
     REQUEST_ID_CONFLICT = "REQUEST_ID_CONFLICT"
     GAME_ENDED = "GAME_ENDED"
+    INVALID_SKILL = "INVALID_SKILL"
+    INVALID_SKILL_CHOICE = "INVALID_SKILL_CHOICE"
+    SKILL_WINDOW_CLOSED = "SKILL_WINDOW_CLOSED"
+    SKILL_NOT_AVAILABLE = "SKILL_NOT_AVAILABLE"
+    SKILL_UNIMPLEMENTED = "SKILL_UNIMPLEMENTED"
 
 
 def _canonical_action_type(value):
@@ -38,6 +59,12 @@ def _canonical_action_type(value):
         "PASS": ActionType.PASS,
         "PLAY_CARD": ActionType.PLAY_CARD,
         "PLAY-CARD": ActionType.PLAY_CARD,
+        "SELECT_SKILL": ActionType.SELECT_SKILL,
+        "USE_SKILL": ActionType.USE_SKILL,
+        "SKIP_SKILL": ActionType.SKIP_SKILL,
+        "SUBMIT_SECRET_CHOICE": ActionType.SUBMIT_SECRET_CHOICE,
+        "SKILL_RESPONSE": ActionType.SKILL_RESPONSE,
+        "REPLAY_CARD": ActionType.REPLAY_CARD,
     }
     # Keep unknown strings representable so the handler can return a safe
     # INVALID_ACTION_TYPE result instead of raising during request decoding.

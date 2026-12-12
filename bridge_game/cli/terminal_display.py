@@ -27,6 +27,26 @@ class TerminalDisplay:
             )
         )
 
+    def skill_state(self, view):
+        """Display only the skill fields from a serialized PlayerView."""
+        if not view.get("skills_enabled"):
+            return
+        reward = view.get("skill_reward")
+        if reward is not None:
+            self.output(
+                f"Public skill reward: {reward.get('name')} "
+                f"[{reward.get('instance_id')}]"
+            )
+        hand = view.get("skill_hand", ())
+        if hand:
+            self.output(
+                "Your skill hand: "
+                + ", ".join(
+                    f"{item.get('instance_id')} {item.get('name')}"
+                    for item in hand
+                )
+            )
+
     def trick_result(
         self,
         trick,

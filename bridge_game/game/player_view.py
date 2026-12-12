@@ -44,6 +44,16 @@ class PlayerView:
     final_result: dict | None
     public_events: tuple
     private_events: tuple
+    skills_enabled: bool = False
+    skill_hand: tuple = ()
+    skill_candidates: tuple = ()
+    skill_selected_instance_id: str | None = None
+    skill_reward: dict | None = None
+    skill_actions: tuple = ()
+    skill_window: dict | None = None
+    public_skill_effects: tuple = ()
+    private_skill_events: tuple = ()
+    private_active_effects: tuple = ()
 
     def to_dict(self):
         return {
@@ -75,6 +85,16 @@ class PlayerView:
             "final_result": self.final_result,
             "public_events": list(self.public_events),
             "private_events": list(self.private_events),
+            "skills_enabled": self.skills_enabled,
+            "skill_hand": list(self.skill_hand),
+            "skill_candidates": list(self.skill_candidates),
+            "skill_selected_instance_id": self.skill_selected_instance_id,
+            "skill_reward": self.skill_reward,
+            "skill_actions": list(self.skill_actions),
+            "skill_window": self.skill_window,
+            "public_skill_effects": list(self.public_skill_effects),
+            "private_skill_events": list(self.private_skill_events),
+            "private_active_effects": list(self.private_active_effects),
         }
 
     def to_json(self):
@@ -83,7 +103,7 @@ class PlayerView:
         return dumps(self.to_dict())
 
 
-def build_player_view(engine, player_id):
+def build_player_view(engine, player_id, include_events=False):
     """Build a read-only, JSON-compatible view without exposing domain objects."""
     player = engine._player_by_id(player_id)
     state = engine.game_state
@@ -195,11 +215,23 @@ def build_player_view(engine, player_id):
     if engine.phase.value == "game_end":
         final_result = final_result_to_dict(state.final_result)
 
-    public_events = tuple(event_to_dict(event) for event in engine._public_events[-16:])
-    private_events = tuple(
-        event_to_dict(event)
-        for event in engine._private_events.get(player_id, [])
-    )
+    public_events = ()
+    private_events = ()
+    if include_events:
+        public_events = tuple(
+            event_to_dict(event) for event in engine._public_events[-16:]
+        )
+        private_events = tuple(
+            event_to_dict(event)
+            for event in engine._private_events.get(player_id, [])
+        )
+    skill_view = engine.skill_engine.view_for(player_id)
+    if include_events:
+        private_skill_events = tuple(skill_view.get("private_skill_events", ()))
+    else:
+        private_skill_events = ()
+    legal_actions = list(legal_actions)
+    legal_actions.extend(skill_view.get("skill_actions", ()))
     return PlayerView(
         protocol_version="1.0",
         state_revision=engine.state_revision,
@@ -223,10 +255,20 @@ def build_player_view(engine, player_id):
         completed_tricks=completed_tricks,
         own_hand=own_hand,
         other_hand_counts=other_hand_counts,
-        legal_actions=legal_actions,
+        legal_actions=tuple(legal_actions),
         legal_cards=legal_cards,
         round_result=round_result,
         final_result=final_result,
         public_events=public_events,
         private_events=private_events,
+        skills_enabled=skill_view["skills_enabled"],
+        skill_hand=tuple(skill_view["skill_hand"]),
+        skill_candidates=tuple(skill_view["skill_candidates"]),
+        skill_selected_instance_id=skill_view["skill_selected_instance_id"],
+        skill_reward=skill_view["skill_reward"],
+        skill_actions=tuple(skill_view["skill_actions"]),
+        skill_window=skill_view["skill_window"],
+        public_skill_effects=tuple(skill_view["public_skill_effects"]),
+        private_skill_events=private_skill_events,
+        private_active_effects=tuple(skill_view["private_active_effects"]),
     )

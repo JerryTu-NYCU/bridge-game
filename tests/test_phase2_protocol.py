@@ -3,9 +3,7 @@ import random
 
 import pytest
 
-from bridge_game.cards.card import Card, Rank, Suit
 from bridge_game.game.actions import ActionErrorCode, ActionRequest, ActionType
-from bridge_game.game.bid import Bid, Strain
 from bridge_game.game.engine import GameEngine, GamePhase
 from bridge_game.players.player import Player
 from bridge_game.players.team import Team
@@ -163,11 +161,29 @@ def test_action_window_and_request_id_are_idempotent():
     assert stale.error_code == ActionErrorCode.STALE_ACTION_WINDOW
 
 
+def test_action_api_rejects_stale_state_revision_without_mutation():
+    engine = make_engine()
+    engine.begin_round()
+    before_revision = engine.state_revision
+    stale = engine.handle_action(
+        "N",
+        ActionRequest(
+            request_id="stale-revision",
+            action_type=ActionType.PASS,
+            expected_action_window=engine.action_window,
+            expected_state_revision=before_revision - 1,
+        ),
+    )
+    assert not stale.accepted
+    assert stale.error_code == ActionErrorCode.STALE_STATE_REVISION
+    assert engine.state_revision == before_revision
+
+
 def test_player_views_are_whitelisted_and_private():
     engine = make_engine()
     engine.begin_round()
-    north = engine.build_player_view("N")
-    east = engine.build_player_view("E")
+    north = engine.build_player_view("N", include_events=True)
+    east = engine.build_player_view("E", include_events=True)
     north_data = north.to_dict()
     east_data = east.to_dict()
 
@@ -209,8 +225,8 @@ def test_views_follow_seat_team_and_contract_changes_without_leaking_private_eve
     assert view.team_id == "T1"
 
     private = engine._record_event("PRIVATE_TEST", {"secret": "x"}, "E")
-    north = engine.build_player_view("N")
-    east = engine.build_player_view("E")
+    north = engine.build_player_view("N", include_events=True)
+    east = engine.build_player_view("E", include_events=True)
     assert private.to_dict() not in north.private_events
     assert private.to_dict() in east.private_events
 

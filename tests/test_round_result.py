@@ -7,7 +7,7 @@ from bridge_game.game.bid import Bid, Strain
 from bridge_game.game.bidding_result import BiddingResult
 from bridge_game.game.contract_assignment import assign_contract_to_teams
 from bridge_game.game.round import Round
-from bridge_game.game.round_result import RoundResult, create_round_result
+from bridge_game.game.round_result import create_round_result
 from bridge_game.players.player import Player
 from bridge_game.players.team import Team
 

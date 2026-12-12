@@ -1,6 +1,21 @@
 # Bridge Game
 
-目前版本是四人、兩隊、四輪的 Terminal 遊戲，保留既有 Bidding、合約、跟牌、13 墩與自訂計分規則。Phase 2 已加入可序列化的 Action API、state revision、action window、request_id 去重、白名單 Player View、公開／私人事件與 JSON 轉換。技能卡、多人連線與 GUI 尚未實作。
+目前版本是四人、兩隊、四輪的 Bridge-inspired 遊戲，保留既有 Bidding、合約、跟牌、13 墩與自訂計分規則。Phase 0–5 已完成；Phase 5.1 目前進行 Cleanup & Stabilization，只整理既有程式與驗證穩定性，不實作個別技能效果。25 種個別技能效果仍為 0/25，正式 GUI 與真正跨電腦 LAN 實測尚未完成。
+
+## 環境與安裝
+
+- Python 3.10 或以上（程式使用現代型別註記；以目前執行環境測試）。
+- 執行測試需要 `pytest`；版本宣告位於 `requirements.txt`。
+
+建議使用虛擬環境：
+
+```bash
+python3 -m venv .venv
+. .venv/bin/activate
+python3 -m pip install -r requirements.txt
+```
+
+本專案遊戲與 TCP prototype 只使用 Python standard-library；`pytest` 主要供測試使用。
 
 ## 啟動遊戲
 
@@ -9,6 +24,142 @@ python3 main.py
 ```
 
 Terminal 版本會以 North、East、South、West 建立四位玩家，依序進行四輪遊戲。玩家透過 Terminal 輸入叫牌、Pass 與出牌。
+
+## Phase 3 localhost TCP prototype
+
+開啟 server：
+
+```bash
+python3 -m bridge_game.network.server --host 127.0.0.1 --port 8765
+```
+
+再開啟四個 Terminal client（每個使用不同名稱）：
+
+```bash
+python3 -m bridge_game.network.client --host 127.0.0.1 --port 8765 --name Alice
+python3 -m bridge_game.network.client --host 127.0.0.1 --port 8765 --name Bob
+python3 -m bridge_game.network.client --host 127.0.0.1 --port 8765 --name Carol
+python3 -m bridge_game.network.client --host 127.0.0.1 --port 8765 --name Dave
+```
+
+這個 prototype 使用 Python standard-library TCP socket、每行一個 UTF-8 JSON message，預設 port 為 8765。Server 維護唯一的 `GameEngine`，以固定 `P1`–`P4` session 綁定身份，並自動推進四輪；client 只提交 `ActionRequest`、接收自己的 `PLAYER_VIEW` 與授權事件。第五個連線會收到 `ROOM_FULL`。Lobby 階段斷線會釋放名額；遊戲開始後斷線會廣播 `GAME_ABORTED`，目前沒有 reconnect 或 AI 接管。
+
+Phase 3 僅驗證同一台機器上的 `127.0.0.1` 連線。尚未提供 LAN discovery、身份驗證、重連、觀戰、持久化或 GUI；要給其他電腦連線仍需後續 Phase 4 的安全與部署工作。
+
+## Phase 4A LAN bind 準備
+
+預設仍只開放 localhost：
+
+```bash
+python3 -m bridge_game.network.server --host 127.0.0.1 --port 8765
+```
+
+若明確要讓同一區域網路的其他電腦嘗試連線，可使用：
+
+```bash
+python3 -m bridge_game.network.server --host 0.0.0.0 --port 8765
+```
+
+`0.0.0.0` 只代表 Server 的 bind address，Client 不應輸入它；Client 應輸入 Host 電腦的實際 LAN IP，例如：
+
+```bash
+python3 -m bridge_game.network.client --host 192.168.1.20 --port 8765 --name Alice
+```
+
+Server 啟動時會顯示 bind address、port、模式、目前玩家數量及可能的 LAN 連線指令。自動顯示的 IP 僅供參考，多網卡、公共 Wi-Fi 裝置隔離、Windows Firewall 及 WSL 網路模式都可能影響可達性；本專案不會修改 Firewall、WSL 或路由器設定。真正四台不同電腦的 LAN 測試目前尚未驗證。
+
+## Phase 4B 開發用 Bot 與自動試玩
+
+Bot 只透過真正 TCP 連線及自己的 `PlayerView` 操作，不會存取 Server 的完整 `GameState`，也不是正式 AI 或斷線接管功能。
+
+### 一位真人＋三位 Bot
+
+Terminal 1 啟動 Server：
+
+```bash
+python3 -m bridge_game.network.server --host 127.0.0.1 --port 8765
+```
+
+Terminal 2 啟動三個 Bot：
+
+```bash
+python3 -m bridge_game.testing.simulation --host 127.0.0.1 --port 8765 --bots 3 --seed 42
+```
+
+Terminal 3 啟動真人 Client：
+
+```bash
+python3 -m bridge_game.network.client --host 127.0.0.1 --port 8765 --name Human
+```
+
+Bot 會自動叫牌及出合法牌；真人仍只在自己的回合輸入操作。`--delay 0.5` 可讓 Bot 每次操作延遲約 0.5 秒，方便觀察。
+
+### 四位 Bot
+
+四 Bot 模式會自行建立一個使用系統可用 Port 的 Server：
+
+```bash
+python3 -m bridge_game.testing.simulation --bots 4 --games 1 --seed 42
+```
+
+### Stress Test
+
+每場建立新的 Server 與四個真正 TCP Bot Client：
+
+```bash
+python3 -m bridge_game.testing.simulation --games 10 --seed 42
+```
+
+工具會回報每場 seed、完成輪數、完成墩數、最終結果一致性、失敗、timeout 及總時間。可用 `--timeout` 設定單場上限；`--port 0`（預設）避免固定 Port 衝突。
+
+## Phase 4C Network Terminal 四方形牌桌
+
+Network Client 收到 `PLAYER_VIEW` 後，會使用 `bridge_game/cli/network_renderer.py` 顯示 North、East、South、West 四方牌桌。位置取自 View 內的 `seat_id`，不由固定 Player ID 推導；畫面包含玩家名稱、隊伍、剩餘手牌數、目前墩牌、目前操作玩家、輪數／墩數、合約／王牌、個人／隊伍分數，以及自己可見的編號手牌。合法牌以 `*` 標記，其他玩家只顯示手牌數，不顯示秘密手牌。
+
+Renderer 只格式化序列化 `PlayerView`，不接觸完整 `GameState`、domain `Player`、`Round` 或 `Trick`，也不執行規則判定或修改狀態。技能手牌、公開效果及私人資訊只保留顯示位置，尚未實作技能卡。叫牌／出牌輸入仍由 `NetworkClient` 送出 `ActionRequest`；格式錯誤、索引錯誤或 Server 拒絕後會回到同一操作視窗重新輸入。
+
+## Phase 5 功能牌共用架構
+
+預設仍是無技能模式，原本啟動方式及四人 Bot Stress Test 不變。若要驗證 Phase 5 的技能牌基礎流程，可啟用 `--skills`：
+
+```bash
+python3 -m bridge_game.network.server --host 127.0.0.1 --port 8765 --skills
+python3 -m bridge_game.testing.simulation --bots 3 --host 127.0.0.1 --port 8765 --seed 42
+python3 -m bridge_game.testing.simulation --games 10 --seed 42 --skills
+```
+
+Phase 5 已建立 25 種 `SkillDefinition`、27 張唯一 `SkillInstance`、中央 `SkillPool` 守恆帳本、四人秘密三選一、前三輪公開合約獎勵、跨輪 HELD 持有、技能 Action API、ActiveEffect／EffectResolver、DISC 抵銷介面及 ScoreModifier 邊界。`PlayerView` 只提供本人技能手牌／候選牌／私人事件，公開獎勵及允許公開的效果則提供給全體；完整牌庫、其他玩家候選及秘密部署不會傳給 Client。
+
+本階段沒有正式啟用任何 25 張個別效果。未註冊的技能會明確標記為 unavailable／unimplemented，不會消耗持有卡或假裝成功。`--skills` 目前主要驗證選牌、獎勵生命週期、持有守恆及多人同步；Phase 6–7 才逐張加入正式效果。
+
+## Terminal 操作
+
+單機與 Network Terminal 都使用編號輸入：
+
+- 叫牌：輸入 `Pass`，或輸入例如 `1 clubs`、`3 hearts` 的「階級 花色」。
+- 出牌：輸入目前自己手牌旁的牌號。
+- 技能框架模式：在三選一窗口輸入候選卡的編號；目前只會完成選牌生命週期，未實作卡牌效果會明確顯示為 `unimplemented`。
+- 輸入 `0`、負數、非數字或超出範圍的牌號會要求重新輸入，不會選到最後一張牌。
+- Server 拒絕的叫牌、出牌或技能選擇會回到相同操作窗口；斷線或遊戲結束後 Client 會停止。
+
+## 測試與目前進度
+
+```bash
+python3 -m pytest -q
+python3 -m compileall -q bridge_game tests
+git diff --check
+```
+
+目前進度：
+
+- Phase 0–5：已完成。
+- Phase 5.1：Cleanup & Stabilization，進行中／本次整理範圍。
+- 個別技能效果：0/25，尚未開始。
+- 跨電腦 LAN：尚未實測；目前只驗證 localhost TCP 與可用的 LAN bind 設定。
+- GUI：尚未實作。
+- Phase 6：尚未開始，暫停至 Phase 5.1 完成並另行啟動。
+
+已知限制：沒有 reconnect、身份驗證、LAN discovery、持久化、觀戰、正式 AI 接管或正式 GUI；Bot 只用於開發測試。V4.1 第 11 頁列出的技能衝突與部分觸發細節仍是待確認規則，不能視為已實作。
 
 ## 執行測試
 
@@ -27,32 +178,49 @@ python3 -m pytest -q
 - `bridge_game/game/player_view.py`：只輸出固定欄位的個人 View builder。
 - `bridge_game/game/events.py`：公開／指定玩家私人事件。
 - `bridge_game/game/serialization.py`：Card、Bid、事件、結果與 View 的 JSON-safe 轉換。
+- `bridge_game/skills/`：可選的功能牌定義、27 張實體牌、牌庫、窗口、效果及生命週期。
 - `bridge_game/players/seat.py`：Seat enum 與固定順時鐘座位順序。
 - `bridge_game/cli/`：Terminal 輸入、顯示與牌桌渲染。
+- `bridge_game/cli/network_renderer.py`：只讀序列化 PlayerView 的 Network Terminal 四方形牌桌 Renderer。
+- `bridge_game/skills/definition.py`：不可變技能定義及啟用階段。
+- `bridge_game/skills/instance.py`：實體技能卡及 POOL／OFFER／REWARD／HELD／ACTIVE 狀態。
+- `bridge_game/skills/registry.py`：25 種 V4.1 技能定義 Registry。
+- `bridge_game/skills/pool.py`：27 張實體卡的唯一所有權與守恆驗證。
+- `bridge_game/skills/windows.py`：多人秘密選擇及單人技能使用窗口。
+- `bridge_game/skills/effects.py`：ActiveEffect、EffectResolver、DISC 入口及 ScoreModifier。
+- `bridge_game/skills/engine.py`：GameEngine 持有的功能牌生命週期協調器。
+- `bridge_game/network/framing.py`：TCP byte stream 的 newline-delimited JSON framing、UTF-8 分段與訊息大小限制。
+- `bridge_game/network/protocol.py`：Phase 3 message envelope、JOIN／ACTION／VIEW／EVENT 類型與 ActionRequest 轉換。
+- `bridge_game/network/session.py`：連線 session、固定 Player ID、送出鎖與 request ID 記錄。
+- `bridge_game/network/server.py`：localhost TCP listener、Lobby、單一 control queue、權威 GameEngine、個人 View 廣播與斷線處理。
+- `bridge_game/network/client.py`：可程式化的 `NetworkClient` 與簡易互動式 Terminal client。
+- `bridge_game/testing/bot_policy.py`：只讀 PlayerView 的可重現 Bot Policy 及未來情境測試用 Scripted Policy。
+- `bridge_game/testing/bot_client.py`：沿用 `NetworkClient` 的開發用 Bot Client 與執行結果紀錄。
+- `bridge_game/testing/simulation.py`：三 Bot 外接模式、四 Bot 自動遊戲與多場 Stress Test CLI。
 - `tests/`：核心規則、計分、Terminal 與 Game Engine 測試。
 
 `GameEngine` 不依賴 `input()`、`print()` 或 Terminal，可由程式直接提交 bid、Pass、play-card、座位交換與隊伍交換操作。外部玩家操作應使用 `handle_action(authenticated_player_id, ActionRequest)`；座位／隊伍交換仍是受信任的內部操作，不是 Client Action。`GameState` 是目前座位映射與隊伍成員的唯一真實來源；`Player.position` 是相容用的唯讀投影。`TerminalGame` 透過同一套 Action API 提交正常叫牌、Pass 與出牌。
 
 本輪分數由 `GameState.round_score_preview` 暫存並可重新計算，只有 `complete_current_round()` 才會將 `RoundResult.player_round_scores` 加入玩家累積分數。隊伍分數永遠由目前 Team 成員的個人累積分數加總。
 
-第四輪結算後會先進入 `GamePhase.POST_ROUND`；沒有技能卡時由 `complete_post_round()` 完成空的 post-round，再進入正式 `GAME_END`。`GameState.is_finished` 仍代表四輪已完成、不可開始第五輪；正式結束則由 `GameEngine.is_game_end` 表示。
+第四輪結算後會先進入 `GamePhase.POST_ROUND`；`complete_post_round()` 完成 post-round 後進入正式 `GAME_END`。`GameState.is_finished` 仍代表四輪已完成、不可開始第五輪；正式結束則由 `GameEngine.is_game_end` 表示。技能模式只在每輪開始插入 `SKILL_SELECTION`，全員完成後才發 52 張普通牌。
 
-## Phase 2 protocol 範例
+## Phase 2/3 protocol 範例
 
 ```json
-{"protocol_version":"1.0","request_id":"r1-bid","action_type":"BID","parameters":{"level":1,"strain":"clubs"},"expected_action_window":"bidding:r1:turn0"}
+{"protocol_version":"1.0","request_id":"r1-bid","action_type":"BID","parameters":{"level":1,"strain":"clubs"},"expected_action_window":"bidding:r1:a1:turn0"}
 ```
 
 ```json
-{"protocol_version":"1.0","request_id":"r1-pass","action_type":"PASS","parameters":{},"expected_action_window":"bidding:r1:turn1"}
+{"protocol_version":"1.0","request_id":"r1-pass","action_type":"PASS","parameters":{},"expected_action_window":"bidding:r1:a1:turn1"}
 ```
 
 ```json
 {"protocol_version":"1.0","request_id":"r1-card","action_type":"PLAY_CARD","parameters":{"card":{"suit":"Clubs","rank":14}},"expected_action_window":"play_card:r1:trick1:playerN"}
 ```
 
-`ActionResult` 只回傳 accepted、錯誤碼、state revision 及已授權事件，不回傳完整 GameState。`PlayerView` 只含自己的完整手牌；其他玩家只有 hand count。正常手牌使用 `suit`／`rank`，未來 Flash 應改用 Server 產生且不可由牌面推導的 selection ID，本階段不實作 Flash。
+`ActionResult` 只回傳 accepted、錯誤碼、state revision 及已授權事件，不回傳完整 GameState。Network server 會把 ActionResult 作為操作確認，把公開／私人事件透過 `EVENT` message 發送，並在每次成功操作後為每個連線送出新的 `PLAYER_VIEW`。`PlayerView` 只含自己的完整手牌；其他玩家只有 hand count。正常手牌使用 `suit`／`rank`，未來 Flash 應改用 Server 產生且不可由牌面推導的 selection ID，本階段不實作 Flash。
 
 ## 開發規範
 
-請先閱讀 `AGENTS.md`。目前 Phase 2 已完成；後續應先實作不含技能卡的四人 localhost TCP prototype，再進入技能卡。不要在未完成多人同步基礎前實作技能卡、正式 LAN server 或 GUI。
+請先閱讀 `AGENTS.md`。目前 Phase 4A LAN bind 準備、Phase 4B 開發用 Bot／Stress Test、Phase 4C Network Terminal 四方形牌桌及 Phase 5 功能牌共用架構已完成；真正跨電腦 LAN 實測及個別技能效果仍待後續階段驗證。不可把 Bot 當成正式 AI、Reconnect 或已完成的技能卡規則。

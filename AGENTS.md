@@ -9,7 +9,7 @@ features are separate phases and must not be implemented prematurely.
 
 ## Current Development Phase
 
-Phase 0, Phase 1A, Phase 1B, Phase 1C, and Phase 2 are implemented:
+Phase 0, Phase 1A, Phase 1B, Phase 1C, Phase 2, Phase 3, Phase 4A, Phase 4B, Phase 4C, and Phase 5 are implemented. Phase 5.1 is the current cleanup and stabilization phase; Phase 6 is paused until it is explicitly resumed:
 
 - Phase 0: repository baseline, requirements/runtime check, and documentation.
 - Phase 1A: deal reset, 52-card integrity checks, injectable randomness, and
@@ -24,17 +24,50 @@ Phase 0, Phase 1A, Phase 1B, Phase 1C, and Phase 2 are implemented:
   de-duplication, whitelisted per-player views, JSON-safe protocol helpers,
   public/private events, historical scalar snapshots, and explicit
   `POST_ROUND` / `GAME_END` lifecycle.
+- Phase 3: localhost four-player TCP prototype using newline-delimited UTF-8
+  JSON, a fixed four-player Lobby, session-to-Player ID binding, one
+  server-authoritative `GameEngine`, a control queue for serialized mutations,
+  per-player `PLAYER_VIEW`, disconnect handling, and real four-client
+  integration tests.
+- Phase 4A: configurable LAN bind address and port, startup connection
+  guidance, best-effort LAN IPv4 display, bind failure handling, and LAN
+  preparation tests. Cross-computer LAN play remains unverified.
+- Phase 4B: development-only view-driven Bot Policy, Bot Client over the real
+  `NetworkClient`, one-human/three-bot support, four-bot games, and seed-based
+  Stress Test reporting.
+- Phase 4C: read-only square-table Network Terminal Renderer using only the
+  serialized per-player `PlayerView`, Seat ID based North/East/South/West
+  layout, public trick and score display, private-hand legal-card markers,
+  and renderer regression tests.
+- Phase 5: optional SkillEngine framework, 25 definitions, 27 physical-card
+  conservation ledger, private four-player selection window, public reward
+  lifecycle, Action API and PlayerView extensions, ActiveEffect/Resolver and
+  score-modifier boundaries, Terminal/Bot support, and regression tests.
+- Phase 5.1: low-risk cleanup, documentation alignment, Terminal input
+  regression checks, repository hygiene, and full localhost TCP validation.
+  Do not implement individual skill effects in this phase.
 
 Current boundaries:
 
-- No skill card is implemented.
-- No socket server/client or multiplayer protocol is implemented.
+- No individual skill-card effect is implemented. Phase 5 supplies the shared
+  lifecycle and trusted test-handler extension points only.
+- Phase 3 supplies a localhost socket server/client and protocol; Phase 4A
+  also supports explicitly requested `0.0.0.0` LAN binding. This remains a
+  prototype and has not been tested across separate computers.
 - No GUI framework is selected or implemented.
-- No formal TCP socket server/client, LAN lobby, reconnect protocol, or GUI is
-  implemented. Phase 2 only supplies the data boundary for them.
-- No skill card, Skill Engine, DISC resolver, or skill event priority system is
-  implemented. Dynamic seat/team functions remain trusted internal operations;
-  clients cannot invoke them as ordinary actions.
+- No LAN discovery, authentication, reconnect protocol, persistence, spectator
+  mode, or GUI is implemented. No system firewall, WSL, router, or network
+  configuration is changed by the project.
+- Bots are development/test tools only; they are not formal AI opponents and
+  never take over a disconnected player.
+- No production skill handler, formal DISC card effect, full conflict resolver,
+  replay-card flow, or skill event priority implementation is enabled yet.
+  Dynamic seat/team functions remain trusted internal operations; clients
+  cannot invoke them as ordinary actions.
+- Phase 5 is opt-in through `skills_enabled` or the `--skills` development
+  switch. The default game remains the original no-skill game.
+- Phase 5.1 must not begin Phase 6 work. Individual skill effects remain
+  unavailable at 0/25 until Phase 6 is explicitly resumed.
 
 ## Architecture Principle
 
@@ -52,21 +85,37 @@ game state merely to hide private information in the UI; use
 `GameState.is_finished` means that four rounds have been settled and a fifth
 round cannot start. The fourth-round boundary then enters
 `GamePhase.POST_ROUND`; trusted future post-round effects may run before
-`complete_post_round()` marks formal `GAME_END`. No skill effect is currently
-registered, so Terminal explicitly completes the empty window.
+`complete_post_round()` marks formal `GAME_END`. Skill card ownership remains
+centralized in `SkillPool`; `Player` does not become a second skill-card
+authority.
 
 ## Multiplayer Direction
 
-The first multiplayer target is four players on one LAN:
+The Phase 3 target is four players on one machine through `127.0.0.1`:
+
+- The server owns the authoritative engine and may be paired with four local
+  clients.
+- The prototype uses Python's standard TCP sockets and newline-delimited JSON
+  messages.
+- A disconnected lobby session frees its fixed slot; a disconnect during a
+  game aborts the game. Reconnect and AI takeover are intentionally absent.
+
+The Phase 4 target is four players on one LAN:
 
 - One player's computer runs the authoritative server and may also be a client.
 - Other players connect using the host's LAN IP address and port.
-- The prototype should use Python's standard TCP sockets and JSON messages.
 - It must be free to use and must not require cloud hosting, accounts,
   databases, public domains, port forwarding, NAT traversal, or relay services.
 - Client identity is bound to a stable `Player ID`, never inferred from a seat
   or team ID.
 - Room codes, browser gameplay, and web deployment are not current requirements.
+
+Phase 4A only prepares explicit LAN binding and operator instructions. Phase
+4B adds Bot Clients and stress simulations so development does not require four
+physical computers. Phase 4C restores the square-table Terminal experience for
+network clients without weakening the server-authoritative or PlayerView
+privacy boundary. Phase 5 adds optional secret selection over the same Action
+API and per-player View; cross-computer LAN validation remains deferred.
 
 ## Development Order
 
@@ -75,13 +124,17 @@ The first multiplayer target is four players on one LAN:
 3. Phase 1B: Game Engine / Terminal separation.
 4. Phase 1C: dynamic player seats, teams, contracts, and scoring architecture.
 5. Phase 2: Action API, Player View, serialization, and lifecycle boundary.
-6. Phase 3: four-player localhost multiplayer prototype.
-7. Phase 4: free four-computer LAN multiplayer.
-8. Phase 5: Skill Engine, skill lifecycle, and event system.
-9. Phase 6: representative cards 13, 07, 05, 02, 17, 20, 16.
-10. Phase 7: remaining cards and conflict tests.
-11. Phase 8: formal GUI.
-12. Phase 9: packaging, playtesting, balancing, and polish.
+6. Phase 3: four-player localhost multiplayer prototype (implemented).
+7. Phase 4A: LAN connection preparation (implemented; cross-computer test pending).
+8. Phase 4B: development Bot Client and Stress Test (implemented).
+9. Phase 4C: Network Terminal square-table Renderer (implemented).
+10. Phase 5: Skill Engine, skill lifecycle, and event system (framework
+    implemented; individual effects remain unavailable).
+11. Phase 5.1: cleanup and stabilization (current; no individual effects).
+12. Phase 6: representative cards 13, 07, 05, 02, 17, 20, 16 (paused).
+13. Phase 7: remaining cards and conflict tests.
+14. Phase 8: formal GUI.
+15. Phase 9: packaging, cross-computer LAN playtest, balancing, and polish.
 
 Do not implement later phases prematurely. V4.1 rules marked as pending
 confirmation must remain pending; do not silently turn recommendations into

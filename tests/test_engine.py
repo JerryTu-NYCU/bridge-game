@@ -1,6 +1,5 @@
 import random
 
-from bridge_game.cards.card import Card
 from bridge_game.game.bid import Bid, Strain
 from bridge_game.game.engine import GameEngine, GamePhase
 from bridge_game.players.player import Player

@@ -1,0 +1,92 @@
+"""Registry for the complete set of skill definitions."""
+
+from types import MappingProxyType
+
+from bridge_game.skills.definition import SkillDefinition, SkillPhase
+
+
+_CARD_DATA = (
+    (1, "你休息一下", 4, "public", SkillPhase.BEFORE_BID, "next_bidder", {}, "next bid turn", "bidding ends"),
+    (2, "讓我看看你多大", 2, "public", SkillPhase.BEFORE_PLAY, "other_unplayed_player", {}, "before target play", "trick ends"),
+    (3, "讓我看看你多小", 2, "public", SkillPhase.BEFORE_PLAY, "other_unplayed_player", {}, "before target play", "trick ends"),
+    (4, "聽說你牌很好", 5, "public", SkillPhase.BEFORE_PLAY, "none", {}, "immediately", "immediate"),
+    (5, "窩咬歡牌", 2, "public", SkillPhase.BEFORE_PLAY, "all_players", {"count": "integer 1..3"}, "after all secret choices", "trick ends"),
+    (6, "嘿嘿嘿", 2, "public", SkillPhase.BEFORE_PLAY, "other_player", {}, "immediately", "trick ends"),
+    (7, "脫椅子", 1, "public", SkillPhase.BEFORE_PLAY, "none", {}, "immediately", "round ends"),
+    (8, "斤眩封", 1, "public", SkillPhase.BEFORE_PLAY, "two_enemy_players", {}, "immediately", "round ends"),
+    (9, "眼花撩亂", 1, "public", SkillPhase.BEFORE_PLAY, "other_player", {}, "before target display", "round ends"),
+    (10, "怪到積德", 3, "public", SkillPhase.BEFORE_PLAY, "other_player", {}, "immediately", "immediate"),
+    (11, "隱者之紫", 2, "public", SkillPhase.BEFORE_PLAY, "card_query", {"card": "card"}, "immediately", "immediate"),
+    (12, "誅伏賜死", 3, "public", SkillPhase.BEFORE_PLAY, "other_unplayed_player", {}, "before trick resolve", "trick ends"),
+    (13, "我想不到其他功能牌了", 2, "public", SkillPhase.POST_BIDDING, "none", {}, "contract established", "round settlement"),
+    (14, "我說的蒜", 2, "trap", SkillPhase.BEFORE_PLAY, "trump_or_no_trump", {"trump": "suit or no_trump"}, "next trick start", "trick ends"),
+    (15, "Flash", 1, "trap", SkillPhase.BEFORE_PLAY, "none", {}, "next trick start", "trick ends"),
+    (16, "上書大人可真機靈", 5, "trap", SkillPhase.BEFORE_PLAY, "other_enemy_player", {}, "next trick start", "round cleanup"),
+    (17, "光碟 DISC", 3, "trap", SkillPhase.BEFORE_PLAY, "none", {}, "next eligible skill", "round cleanup"),
+    (18, "預言家", 3, "trap", SkillPhase.PRE_BIDDING, "contract_prediction", {"level": "integer 1..7", "strain": "strain"}, "bidding ends", "bidding attempt ends"),
+    (19, "換我了啦", 2, "trap", SkillPhase.BEFORE_PLAY, "none", {}, "after another player wins two tricks", "round ends"),
+    (20, "敗者食塵", 2, "trap", SkillPhase.BEFORE_PLAY, "other_unplayed_player", {}, "after target first play", "trick ends"),
+    (21, "別天神", 3, "trap", SkillPhase.BEFORE_PLAY, "lead_suit", {"suit": "suit"}, "next trick lead", "trick ends"),
+    (22, "傑傑傑", 2, "trap", SkillPhase.BEFORE_PLAY, "other_player_and_card", {"player_id": "player", "card": "card"}, "target final card", "trick ends"),
+    (23, "偶偶偶", 2, "trap", SkillPhase.BEFORE_PLAY, "none", {}, "trick end", "trick ends"),
+    (24, "奇奇奇", 2, "trap", SkillPhase.BEFORE_PLAY, "none", {}, "trick end", "trick ends"),
+    (25, "乾坤大挪移", 4, "trap", SkillPhase.BEFORE_PLAY, "other_player", {}, "next trick start", "round cleanup"),
+)
+
+
+class SkillRegistry:
+    def __init__(self, definitions=()):
+        by_id = {}
+        by_number = {}
+        for definition in definitions:
+            if definition.skill_id in by_id or definition.skill_number in by_number:
+                raise ValueError("Skill IDs and numbers must be unique")
+            by_id[definition.skill_id] = definition
+            by_number[definition.skill_number] = definition
+        self._by_id = MappingProxyType(by_id)
+        self._by_number = MappingProxyType(by_number)
+
+    def __len__(self):
+        return len(self._by_id)
+
+    def __iter__(self):
+        return iter(self.all())
+
+    def get(self, skill_id):
+        try:
+            return self._by_id[skill_id]
+        except KeyError as error:
+            raise KeyError(f"Unknown skill_id: {skill_id}") from error
+
+    def by_number(self, skill_number):
+        try:
+            return self._by_number[int(skill_number)]
+        except (KeyError, TypeError, ValueError) as error:
+            raise KeyError(f"Unknown skill number: {skill_number}") from error
+
+    def all(self):
+        return tuple(self._by_number[number] for number in sorted(self._by_number))
+
+    def to_dict(self):
+        return [definition.to_dict() for definition in self.all()]
+
+
+def build_default_registry():
+    return SkillRegistry(
+        SkillDefinition(
+            skill_id=f"skill_{number:02d}",
+            skill_number=number,
+            name=name,
+            strength=strength,
+            public_or_trap=visibility,
+            activation_phase=phase.value,
+            target_rule=target,
+            parameter_schema=parameters,
+            trigger_condition=trigger,
+            expiry_rule=expiry,
+            effect_handler=None,
+            implemented=False,
+        )
+        for number, name, strength, visibility, phase, target, parameters, trigger, expiry
+        in _CARD_DATA
+    )
