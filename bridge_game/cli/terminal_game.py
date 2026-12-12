@@ -2,6 +2,7 @@ from bridge_game.cards.deck import Deck
 from bridge_game.game.bidding import Bidding
 from bridge_game.game.contract_assignment import assign_contract_to_teams
 from bridge_game.game.game_state import GameState
+from bridge_game.game.engine import GameEngine
 from bridge_game.game.round import Round
 from bridge_game.game.scoring import BaseScoringPolicy
 from bridge_game.players.player import Player
@@ -26,20 +27,18 @@ class TerminalGame:
             Team("North / South", self.players[0], self.players[2]),
             Team("East / West", self.players[1], self.players[3]),
         ]
-        self.game_state = GameState(self.players, self.teams)
+        self.engine = GameEngine(self.players, self.teams)
+        self.game_state = self.engine.game_state
         self.scoring_policy = BaseScoringPolicy()
 
     def run(self):
         while not self.game_state.is_finished:
             round_ = self._prepare_round()
-            self.game_state.start_round(round_)
-            assignment = assign_contract_to_teams(
-                round_.bidding_result,
-                self.players,
-                self.teams,
-            )
+            if self.engine.current_round is None:
+                self.engine.start_prepared_round(round_)
+            assignment = self.engine.contract_assignment
             self._play_round(round_, assignment)
-            result = self.game_state.complete_current_round()
+            result = self.engine.finish_round()
             self.display.round_result(result, self.players)
             if not self.game_state.is_finished:
                 self.input.input("Press Enter to start the next round...")
@@ -50,32 +49,28 @@ class TerminalGame:
         return final_result
 
     def _prepare_round(self):
-        self._deal_cards()
+        self.engine.begin_round()
         bidding_result = self._run_bidding()
-        round_ = Round(
-            self.players,
-            leader_index=self.game_state.current_round_number - 1,
-        )
-        round_.set_bidding_result(bidding_result)
-        return round_
+        return self.engine.current_round
 
     def _deal_cards(self):
-        deck = Deck()
-        deck.shuffle()
-        for _ in range(13):
-            for player in self.players:
-                player.receive_card(deck.draw())
+        self.engine.deal_cards()
 
     def _run_bidding(self):
         players_by_id = {player.player_id: player for player in self.players}
         while True:
-            bidding = Bidding([player.player_id for player in self.players])
+            bidding = self.engine.bidding
             while not bidding.finished:
                 player = players_by_id[bidding.current_player]
                 self.clear()
                 self.input.wait_until_ready(player)
                 self.display.bidding_state(bidding, players_by_id)
-                self.input.take_bidding_turn(bidding, player)
+                self.input.take_bidding_turn(
+                    bidding,
+                    player,
+                    bid_fn=self.engine.submit_bid,
+                    pass_fn=self.engine.pass_turn,
+                )
                 self.clear()
             if bidding.result.has_contract:
                 return bidding.result
@@ -97,7 +92,11 @@ class TerminalGame:
                 assignment,
                 scoring,
             )
-            winner = self.input.choose_and_play_card(round_, player)
+            winner = self.input.choose_and_play_card(
+                round_,
+                player,
+                play_fn=lambda card: self.engine.play_card(player.player_id, card),
+            )
             self.clear()
             if winner is None:
                 continue

@@ -2,46 +2,70 @@
 
 ## Project Goal
 
-This project is a four-player bridge-inspired card game written primarily in Python.
+This is a four-player, two-team, four-round bridge-inspired card game written
+in Python. The current playable target is a shared Terminal game. Future work
+may add skill cards, a free LAN multiplayer prototype, and a GUI, but those
+features are separate phases and must not be implemented prematurely.
 
-The game will eventually support:
+## Current Development Phase
 
-- Four players
-- Four rounds
-- Special ability cards
-- Round results affecting ability-card distribution
-- Multiplayer networking
-- Room codes
-- Browser-based gameplay
+Phase 0, Phase 1A, and Phase 1B are implemented:
+
+- Phase 0: repository baseline, requirements/runtime check, and documentation.
+- Phase 1A: deal reset, 52-card integrity checks, injectable randomness, and
+  regression coverage.
+- Phase 1B: UI-independent `GameEngine` with programmatic bid/pass/play input;
+  Terminal remains an adapter.
+
+Current boundaries:
+
+- No skill card is implemented.
+- No socket server/client or multiplayer protocol is implemented.
+- No GUI framework is selected or implemented.
+- Dynamic seats, teams, contracts, and scoring belong to Phase 1C.
 
 ## Architecture Principle
 
-Keep game logic independent from UI and networking.
+Keep game logic independent from UI and networking. Domain code must not
+depend on `input()`, `print()`, Terminal rendering, Pygame, FastAPI,
+WebSocket, browser code, or a specific GUI framework.
 
-Core game logic must not depend on:
+`GameEngine` owns game flow and accepts programmatic actions. Terminal code is
+responsible for input, output, rendering, and translating user choices into
+engine calls. Future clients must not receive the complete authoritative game
+state merely to hide private information in the UI.
 
-- Pygame
-- FastAPI
-- WebSocket
-- Browser code
+## Multiplayer Direction
 
-## Planned Development Order
+The first multiplayer target is four players on one LAN:
 
-1. Card
-2. Deck
-3. Hand
-4. Player
-5. Team
-6. Trick
-7. Rules
-8. Round
-9. Ability cards
-10. Game state
-11. UI
-12. Networking
-13. Web version
+- One player's computer runs the authoritative server and may also be a client.
+- Other players connect using the host's LAN IP address and port.
+- The prototype should use Python's standard TCP sockets and JSON messages.
+- It must be free to use and must not require cloud hosting, accounts,
+  databases, public domains, port forwarding, NAT traversal, or relay services.
+- Client identity is bound to a stable `Player ID`, never inferred from a seat
+  or team ID.
+- Room codes, browser gameplay, and web deployment are not current requirements.
 
-Do not implement later phases prematurely.
+## Development Order
+
+1. Phase 0: project baseline and documentation.
+2. Phase 1A: foundation bug fixes and regression tests.
+3. Phase 1B: Game Engine / Terminal separation.
+4. Phase 1C: dynamic player seats, teams, contracts, and scoring architecture.
+5. Phase 2: Action API, Player View, and serialization.
+6. Phase 3: four-player localhost multiplayer prototype.
+7. Phase 4: free four-computer LAN multiplayer.
+8. Phase 5: Skill Engine, skill lifecycle, and event system.
+9. Phase 6: representative cards 13, 07, 05, 02, 17, 20, 16.
+10. Phase 7: remaining cards and conflict tests.
+11. Phase 8: formal GUI.
+12. Phase 9: packaging, playtesting, balancing, and polish.
+
+Do not implement later phases prematurely. V4.1 rules marked as pending
+confirmation must remain pending; do not silently turn recommendations into
+formal game rules.
 
 ## OOP and Software Design
 

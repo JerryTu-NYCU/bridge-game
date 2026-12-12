@@ -32,11 +32,11 @@ class TerminalInput:
             "Press Enter when ready..."
         )
 
-    def take_bidding_turn(self, bidding, player):
+    def take_bidding_turn(self, bidding, player, bid_fn=None, pass_fn=None):
         while True:
             action = self.input("Bid or Pass? ").strip().lower()
             if action in {"pass", "p"}:
-                bidding.pass_turn(player.player_id)
+                (pass_fn or bidding.pass_turn)(player.player_id)
                 return
             if action not in {"bid", "b"}:
                 self.output("Invalid input. Enter Bid or Pass.")
@@ -44,7 +44,7 @@ class TerminalInput:
             contract = self._read_contract()
             strain = self._read_strain()
             try:
-                bidding.make_bid(
+                (bid_fn or bidding.make_bid)(
                     player.player_id,
                     Bid(contract - 6, strain),
                 )
@@ -52,7 +52,7 @@ class TerminalInput:
             except ValueError as error:
                 self.output(f"Invalid bid: {error}")
 
-    def choose_and_play_card(self, round_, player):
+    def choose_and_play_card(self, round_, player, play_fn=None):
         hand_view = sorted_hand_view(player.hand)
         while True:
             raw_value = self.input("Choose card: ").strip()
@@ -67,7 +67,9 @@ class TerminalInput:
 
             card = hand_view[card_number - 1]
             try:
-                return round_.play_card(player, card)
+                if play_fn is None:
+                    return round_.play_card(player, card)
+                return play_fn(card)
             except ValueError:
                 self.output("Invalid card.")
                 if round_.current_trick.lead_suit is not None:
