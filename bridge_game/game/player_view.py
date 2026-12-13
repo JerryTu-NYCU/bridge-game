@@ -33,6 +33,7 @@ class PlayerView:
     team_scores: dict
     round_score_preview: dict
     personal_round_multiplier: str
+    personal_round_bonus: int
     team_trick_counts: dict
     contract: dict | None
     bidding_history: tuple
@@ -59,6 +60,10 @@ class PlayerView:
     private_active_effects: tuple = ()
     private_trick_history: tuple = ()
     pending_replay: dict | None = None
+    public_hand_exposures: tuple = ()
+    hand_display_shuffled: bool = False
+    flash_active: bool = False
+    winner_eligible_player_ids: tuple = ()
 
     def to_dict(self):
         return {
@@ -78,6 +83,7 @@ class PlayerView:
             "team_scores": dict(self.team_scores),
             "round_score_preview": dict(self.round_score_preview),
             "personal_round_multiplier": self.personal_round_multiplier,
+            "personal_round_bonus": self.personal_round_bonus,
             "team_trick_counts": dict(self.team_trick_counts),
             "contract": self.contract,
             "bidding_history": list(self.bidding_history),
@@ -104,6 +110,10 @@ class PlayerView:
             "private_active_effects": list(self.private_active_effects),
             "private_trick_history": list(self.private_trick_history),
             "pending_replay": self.pending_replay,
+            "public_hand_exposures": list(self.public_hand_exposures),
+            "hand_display_shuffled": self.hand_display_shuffled,
+            "flash_active": self.flash_active,
+            "winner_eligible_player_ids": list(self.winner_eligible_player_ids),
         }
 
     def to_json(self):
@@ -165,6 +175,7 @@ def build_player_view(engine, player_id, include_events=False):
             "level": assignment.bid_level,
             "strain": strain_to_value(assignment.strain),
             "trump": suit_to_value(assignment.original_trump),
+            "original_trump": suit_to_value(assignment.original_trump),
         }
     if engine.bidding is not None:
         bidding_history = tuple(
@@ -175,7 +186,25 @@ def build_player_view(engine, player_id, include_events=False):
             for bidder_id, bid in engine.bidding.history
         )
 
-    own_hand = tuple(card_to_dict(card) for card in player.hand.cards)
+    display_cards = (
+        engine.skill_engine.display_cards_for(player_id, player.hand.cards)
+        if engine.skills_enabled
+        else tuple(sorted(
+            player.hand.cards,
+            key=lambda card: (list(type(card.suit)).index(card.suit), card.rank.value),
+        ))
+    )
+    flash_active = bool(
+        engine.skills_enabled and engine.skill_engine.flash_active(player_id)
+    )
+    if flash_active:
+        own_hand = engine.skill_engine.flash_options(
+            player_id,
+            display_cards,
+            engine.legal_cards_for(player_id) if current_player is player else (),
+        )
+    else:
+        own_hand = tuple(card_to_dict(card) for card in display_cards)
     other_hand_counts = {
         item.player_id: len(item.hand)
         for item in state.players
@@ -194,9 +223,17 @@ def build_player_view(engine, player_id, include_events=False):
                 else ("PLAY_CARD",)
             )
             lead_suit = current_round.current_trick.lead_suit
-            legal_cards = tuple(
-                card_to_dict(card)
-                for card in engine.legal_cards_for(player_id)
+            legal = engine.legal_cards_for(player_id)
+            legal_cards = (
+                tuple(
+                    {"token": item["token"], "hidden": True}
+                    for item in engine.skill_engine.flash_options(
+                        player_id, player.hand.cards, legal
+                    )
+                    if item["legal"]
+                )
+                if flash_active
+                else tuple(card_to_dict(card) for card in legal)
             )
 
     current_trick = None
@@ -208,8 +245,11 @@ def build_player_view(engine, player_id, include_events=False):
         trick_number = len(current_round.completed_tricks) + 1
         trick = current_round.current_trick
         current_trick = {
+            "trick_number": trick_number,
             "leader_id": trick.leader.player_id,
             "lead_suit": suit_to_value(trick.lead_suit),
+            "trump": suit_to_value(trick.trump),
+            "actual_trump": suit_to_value(trick.trump),
             "plays": [
                 {"player_id": item.player_id, "card": card_to_dict(card)}
                 for item, card in trick.plays
@@ -221,6 +261,8 @@ def build_player_view(engine, player_id, include_events=False):
                 "trick_number": len(current_round.completed_tricks),
                 "leader_id": trick.leader.player_id,
                 "lead_suit": suit_to_value(trick.lead_suit),
+                "trump": suit_to_value(trick.trump),
+                "actual_trump": suit_to_value(trick.trump),
                 "plays": [
                     {"player_id": item.player_id, "card": card_to_dict(card)}
                     for item, card in trick.plays
@@ -275,17 +317,22 @@ def build_player_view(engine, player_id, include_events=False):
         if modifier.owner_player_id == player_id and not modifier.applied:
             multiplier *= Decimal(str(modifier.multiplier))
     personal_round_multiplier = format(multiplier.normalize(), "f")
+    personal_round_bonus = sum(
+        modifier.additive_points
+        for modifier in getattr(engine.skill_engine, "score_modifiers", ())
+        if modifier.owner_player_id == player_id and not modifier.applied
+    )
     skill_window = skill_view["skill_window"]
-    if skill_window is not None and skill_window.get("phase") == "BEFORE_PLAY":
+    if skill_window is not None and skill_window.get("phase") in {"BEFORE_BID", "BEFORE_PLAY"}:
         skill_window = dict(skill_window)
         allowed_skills = {
             item.get("skill_number"): item
             for item in skill_view.get("skill_hand", ())
             if item.get("instance_id") in skill_window.get("allowed_skill_ids", ())
         }
-        if current_round is not None:
+        if current_round is not None and skill_window.get("phase") == "BEFORE_PLAY":
             played = {item.player_id for item, _ in current_round.current_trick.plays}
-            if 2 in allowed_skills:
+            if 2 in allowed_skills or 3 in allowed_skills:
                 skill_window["allowed_targets"] = [
                     {"player_id": item.player_id, "name": item.name}
                     for item in state.players
@@ -299,6 +346,32 @@ def build_player_view(engine, player_id, include_events=False):
                     for item in state.players
                     if item.player_id != player_id and item.player_id not in played
                 ]
+            if 12 in allowed_skills:
+                skill_window["allowed_targets_12"] = [
+                    {"player_id": item.player_id, "name": item.name}
+                    for item in state.players
+                    if item.player_id != player_id and item.player_id not in played
+                ]
+            if 22 in allowed_skills:
+                skill_window["allowed_targets_22"] = [
+                    {"player_id": item.player_id, "name": item.name}
+                    for item in state.players
+                    if item.player_id != player_id
+                ]
+            if 25 in allowed_skills:
+                skill_window["allowed_targets_25"] = [
+                    {"player_id": item.player_id, "name": item.name}
+                    for item in state.players
+                    if item.player_id != player_id
+                ]
+            if 6 in allowed_skills or 9 in allowed_skills:
+                targets_06_09 = [
+                    {"player_id": item.player_id, "name": item.name}
+                    for item in state.players
+                    if item.player_id != player_id
+                ]
+                skill_window["allowed_targets_06"] = targets_06_09
+                skill_window["allowed_targets_09"] = targets_06_09
         if 16 in allowed_skills:
             own_team = state.team_of(player_id)
             skill_window["allowed_targets_16"] = [
@@ -309,12 +382,25 @@ def build_player_view(engine, player_id, include_events=False):
         if 5 in allowed_skills:
             maximum = min(len(item.hand) for item in state.players)
             skill_window["allowed_counts"] = list(range(1, min(3, maximum) + 1))
+        if 14 in allowed_skills:
+            skill_window["allowed_trumps"] = ["clubs", "diamonds", "hearts", "spades", "no_trump"]
+        if 21 in allowed_skills:
+            skill_window["allowed_suits"] = ["clubs", "diamonds", "hearts", "spades"]
+        if skill_window.get("phase") == "BEFORE_PLAY" and 10 in allowed_skills:
+            skill_window["allowed_targets_10"] = [
+                {"player_id": item.player_id, "name": item.name}
+                for item in state.players
+                if item.player_id != player_id
+            ]
     if include_events:
         private_skill_events = tuple(skill_view.get("private_skill_events", ()))
     else:
         private_skill_events = ()
     legal_actions = list(legal_actions)
     legal_actions.extend(skill_view.get("skill_actions", ()))
+    winner_eligible = tuple(
+        sorted(getattr(engine, "_trick_eligible_player_ids", ()))
+    ) if current_round is not None else ()
     return PlayerView(
         protocol_version="1.0",
         state_revision=engine.state_revision,
@@ -332,6 +418,7 @@ def build_player_view(engine, player_id, include_events=False):
         team_scores=team_scores,
         round_score_preview=preview,
         personal_round_multiplier=personal_round_multiplier,
+        personal_round_bonus=personal_round_bonus,
         team_trick_counts=team_tricks,
         contract=contract,
         bidding_history=bidding_history,
@@ -358,11 +445,19 @@ def build_player_view(engine, player_id, include_events=False):
         private_active_effects=tuple(skill_view["private_active_effects"]),
         private_trick_history=private_trick_history,
         pending_replay=(
-            {
-                "player_id": engine._pending_replay["player_id"],
-                "card": card_to_dict(engine._pending_replay["card"]),
-            }
+            (
+                {"player_id": engine._pending_replay["player_id"], "hidden": True}
+                if engine.skills_enabled and engine.skill_engine.flash_active()
+                else {
+                    "player_id": engine._pending_replay["player_id"],
+                    "card": card_to_dict(engine._pending_replay["card"]),
+                }
+            )
             if engine._pending_replay is not None
             else None
         ),
+        public_hand_exposures=tuple(skill_view.get("public_hand_exposures", ())),
+        hand_display_shuffled=bool(skill_view.get("hand_display_shuffled", False)),
+        flash_active=flash_active,
+        winner_eligible_player_ids=winner_eligible,
     )

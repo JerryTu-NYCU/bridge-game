@@ -9,6 +9,7 @@ from collections import Counter
 import random
 import threading
 
+from bridge_game.cards.card import Card, Rank, Suit
 from bridge_game.network.server import GameServer
 from bridge_game.skills.instance import SkillLocation
 from bridge_game.testing.bot_client import BotClient
@@ -21,6 +22,18 @@ SCENARIOS = {
     "scenario_05": {"owners": {5: "P1"}},
     "scenario_02": {"owners": {2: "P1"}},
     "scenario_02_05": {"owners": {2: "P1", 5: "P2"}},
+    "scenario_01": {"owners": {1: "P1"}},
+    "scenario_01_end": {"owners": {1: "P4"}},
+    "scenario_03": {"owners": {3: "P1"}},
+    "scenario_02_03": {"owners": {2: "P1", 3: "P2"}},
+    "scenario_17_02_03": {"owners": {17: "P3", 2: "P1", 3: "P2"}},
+    "scenario_03_20": {"owners": {3: "P1", 20: "P2"}},
+    "scenario_08": {"owners": {8: "P1"}},
+    "scenario_08_13": {"owners": {8: "P1", 13: "P1"}},
+    "scenario_08_16": {"owners": {8: "P1", 16: "P2"}},
+    "scenario_10": {"owners": {10: "P1", 25: "P2"}},
+    "scenario_10_trap": {"owners": {10: "P1", 17: "P2"}},
+    "scenario_11": {"owners": {11: "P1"}},
     "scenario_17": {"owners": {17: "P1"}},
     "scenario_17_05": {"owners": {17: "P1", 5: "P2"}},
     "scenario_17_02": {"owners": {17: "P1", 2: "P2"}},
@@ -32,6 +45,62 @@ SCENARIOS = {
     "scenario_16_05": {"owners": {16: "P1", 5: "P2"}},
     "scenario_16_final": {"owners": {16: "P1"}},
     "scenario_17_16_final": {"owners": {17: "P1", 16: "P2"}},
+    "scenario_17_20": {"owners": {17: "P1", 20: "P2"}},
+    "scenario_04": {"owners": {4: "P1"}},
+    "scenario_04_02": {"owners": {4: "P1", 2: "P2"}},
+    "scenario_06": {"owners": {6: "P1"}},
+    "scenario_06_05": {"owners": {6: "P1", 5: "P2"}},
+    "scenario_06_04": {"owners": {6: "P1", 4: "P2"}},
+    "scenario_06_20": {"owners": {6: "P1", 20: "P2"}},
+    "scenario_09": {"owners": {9: "P1"}},
+    "scenario_09_04": {"owners": {9: "P1", 4: "P2"}},
+    "scenario_09_05": {"owners": {9: "P1", 5: "P2"}},
+    "scenario_09_16": {"owners": {9: "P1", 16: "P2"}},
+    "scenario_14": {"owners": {14: "P1"}},
+    "scenario_14_nt": {"owners": {14: "P1"}},
+    "scenario_14_02": {"owners": {14: "P1", 2: "P2"}},
+    "scenario_19": {"owners": {19: "P1"}},
+    "scenario_19_16": {"owners": {19: "P1", 16: "P2"}},
+    "scenario_21": {"owners": {21: "P1"}},
+    "scenario_19_21": {"owners": {19: "P1", 21: "P2"}},
+    "scenario_14_21": {"owners": {14: "P1", 21: "P2"}},
+    "scenario_21_05": {"owners": {21: "P1", 5: "P2"}},
+    "scenario_14_19_21": {"owners": {14: "P1", 19: "P2", 21: "P3"}},
+    "scenario_15": {"owners": {15: "P1"}},
+    "scenario_15_02": {"owners": {15: "P1", 2: "P2"}},
+    "scenario_15_21": {"owners": {15: "P1", 21: "P2"}},
+    "scenario_15_04": {"owners": {15: "P1", 4: "P2"}},
+    "scenario_15_05": {"owners": {15: "P1", 5: "P2"}},
+    "scenario_15_06": {"owners": {15: "P1", 6: "P2"}},
+    "scenario_15_09": {"owners": {15: "P1", 9: "P2"}},
+    "scenario_15_20": {"owners": {15: "P1", 20: "P2"}},
+    "scenario_17_15": {"owners": {17: "P2", 15: "P1"}},
+    "scenario_18": {"owners": {18: "P1"}},
+    "scenario_18_pass": {"owners": {18: "P1"}},
+    "scenario_18_13": {"owners": {18: "P1", 13: "P1"}},
+    "scenario_23": {"owners": {23: "P1"}},
+    "scenario_24": {"owners": {24: "P1"}},
+    "scenario_23_20": {"owners": {23: "P1", 20: "P2"}},
+    "scenario_23_24": {"owners": {23: "P1", 24: "P1"}},
+    "scenario_all_multipliers": {"owners": {13: "P1", 18: "P1", 23: "P1", 24: "P1"}},
+    "scenario_12": {"owners": {12: "P1"}},
+    "scenario_12_fallback": {"owners": {12: "P1"}},
+    "scenario_12_14": {"owners": {12: "P1", 14: "P2"}},
+    "scenario_12_17": {"owners": {12: "P1", 17: "P2"}},
+    "scenario_22": {"owners": {22: "P1"}},
+    # The trusted post-selection hook grants 20 to P1 as a second held card;
+    # the normal three-choice window still selects 22 through the Action API.
+    "scenario_22_20": {"owners": {22: "P1"}},
+    "scenario_22_17": {"owners": {22: "P1", 17: "P2"}},
+    "scenario_12_22": {"owners": {12: "P1", 22: "P2"}},
+    "scenario_12_23": {"owners": {12: "P1", 23: "P2"}},
+    "scenario_22_24": {"owners": {22: "P1", 24: "P2"}},
+    "scenario_25": {"owners": {25: "P1"}},
+    "scenario_25_05": {"owners": {25: "P1", 5: "P2"}},
+    "scenario_25_16": {"owners": {25: "P1", 16: "P2"}},
+    "scenario_16_25": {"owners": {16: "P1", 25: "P2"}},
+    "scenario_25_19": {"owners": {25: "P1", 19: "P2"}},
+    "scenario_25_final": {"owners": {25: "P1"}},
 }
 
 
@@ -47,46 +116,148 @@ def configure_scenario(engine, scenario_name):
     try:
         spec = SCENARIOS[scenario_name]
     except KeyError as error:
-        raise ValueError(f"Unknown Phase 6A scenario: {scenario_name}") from error
+        raise ValueError(f"Unknown skill scenario: {scenario_name}") from error
     if not engine.skills_enabled or engine.phase.value != "skill_selection":
         raise ValueError("Scenario setup requires a skill-enabled selection window")
 
     window = engine.skill_engine.windows.active_secret_window
     pool = engine.skill_engine.pool
+    desired_by_owner = {}
     for number, owner_id in spec["owners"].items():
-        desired = _instance_for_number(engine, number)
-        current_owner = desired.offer_player_id if desired.location == SkillLocation.OFFER else None
+        desired_by_owner.setdefault(owner_id, []).append(_instance_for_number(engine, number).instance_id)
+
+    # Rebuild only the trusted round-one OFFER layout.  This also handles two
+    # requested cards belonging to the same owner without accidentally
+    # removing the first card when replacing the same candidate slot twice.
+    for instance_id in tuple(pool.ids_at(SkillLocation.OFFER)):
+        pool._move(instance_id, SkillLocation.POOL)
+    available = list(pool.ids_at(SkillLocation.POOL))
+    desired_ids = {instance_id for ids in desired_by_owner.values() for instance_id in ids}
+    for instance_id in desired_ids:
+        desired = pool.get(instance_id)
         if desired.location == SkillLocation.REWARD:
             replacement_id = next(
                 item.instance_id
                 for item in pool.all_instances
-                if item.location == SkillLocation.POOL
+                if item.location == SkillLocation.POOL and item.instance_id != instance_id
             )
             pool._move(replacement_id, SkillLocation.REWARD, reward_round=desired.reward_round)
             engine.skill_engine.reward_instance_id = replacement_id
-            pool._move(desired.instance_id, SkillLocation.POOL)
-            current_owner = None
-        if current_owner == owner_id:
-            continue
-        old_id = window.allowed_choices[owner_id][0]
-        target_choices = list(window.allowed_choices[owner_id])
-        target_choices[0] = desired.instance_id
-        if current_owner is not None:
-            source_choices = [
-                item for item in window.allowed_choices[current_owner]
-                if item != desired.instance_id
-            ]
-            source_choices.append(old_id)
-            pool._move(old_id, SkillLocation.OFFER, offer_player_id=current_owner)
-            window.allowed_choices[current_owner] = tuple(source_choices)
-        else:
-            pool._move(old_id, SkillLocation.POOL)
-        pool._move(desired.instance_id, SkillLocation.OFFER, offer_player_id=owner_id)
-        window.allowed_choices[owner_id] = tuple(target_choices)
+            pool._move(instance_id, SkillLocation.POOL)
+            available.append(instance_id)
+    for instance_id in desired_ids:
+        if instance_id not in available:
+            raise ValueError(f"Scenario card {instance_id} is not available")
+        available.remove(instance_id)
+    new_choices = {}
+    for owner_id in window.participant_ids:
+        choices = list(desired_by_owner.get(owner_id, ()))
+        while len(choices) < 3:
+            choices.append(available.pop(0))
+        new_choices[owner_id] = tuple(choices)
+        for instance_id in choices:
+            pool._move(instance_id, SkillLocation.OFFER, offer_player_id=owner_id)
+    window.allowed_choices = new_choices
     pool.assert_conservation()
+    if scenario_name in {"scenario_23", "scenario_24"}:
+        return lambda configured_engine: _configure_parity_hands(
+            configured_engine, scenario_name
+        )
+    if scenario_name in {"scenario_12", "scenario_12_fallback", "scenario_12_14", "scenario_12_17"}:
+        return lambda configured_engine: _configure_duel_hands(configured_engine)
+    if scenario_name in {"scenario_22", "scenario_22_17", "scenario_12_22", "scenario_12_23", "scenario_22_24"}:
+        return lambda configured_engine: _configure_prediction_hands(
+            configured_engine,
+            scenario_name,
+        )
+    if scenario_name == "scenario_22_20":
+        return lambda configured_engine: _configure_prediction_and_replay_hands(
+            configured_engine
+        )
+
+
+def _configure_parity_hands(engine, scenario_name):
+    """Trusted post-selection setup for deterministic parity TCP scenarios."""
+    suit_hands = {
+        Suit.CLUBS: list(Rank),
+        Suit.DIAMONDS: list(Rank),
+        Suit.HEARTS: list(Rank),
+        Suit.SPADES: list(Rank),
+    }
+    for player, suit in zip(engine.players, Suit):
+        player.hand.cards[:] = [Card(suit, rank) for rank in suit_hands[suit]]
+
+
+def _assign_prefix_hands(engine, prefixes):
+    all_cards = [Card(suit, rank) for suit in Suit for rank in Rank]
+    used = {card for cards in prefixes.values() for card in cards}
+    if len(used) != sum(len(cards) for cards in prefixes.values()):
+        raise ValueError("Scenario prefix hands contain duplicate cards")
+    remaining = [card for card in all_cards if card not in used]
+    hands = {player_id: list(cards) for player_id, cards in prefixes.items()}
+    for player in engine.players:
+        cards = hands.setdefault(player.player_id, [])
+        while len(cards) < 13:
+            cards.append(remaining.pop(0))
+    if remaining or any(len(cards) != 13 for cards in hands.values()):
+        raise ValueError("Scenario prefix hand allocation did not use a full deck")
+    for player in engine.players:
+        player.hand.cards[:] = hands[player.player_id]
+
+
+def _configure_duel_hands(engine):
+    # P1 and P3 have no eligible lead/trump card; A-spade beats Q-diamond
+    # under skill 12's special fallback comparison.  Other cards remain a
+    # complete 52-card deck so the scenario can continue normally.
+    _assign_prefix_hands(
+        engine,
+        {
+            "P1": [Card(Suit.SPADES, Rank.ACE)],
+            "P2": [Card(Suit.CLUBS, Rank.KING)],
+            "P3": [Card(Suit.DIAMONDS, Rank.QUEEN)],
+            "P4": [Card(Suit.HEARTS, Rank.ACE)],
+        },
+    )
+
+
+def _configure_prediction_hands(engine, scenario_name):
+    predicted_rank = Rank.KING if scenario_name == "scenario_22_20" else Rank.ACE
+    _assign_prefix_hands(
+        engine,
+        {
+            "P1": [
+                Card(Suit.CLUBS, Rank.ACE),
+                Card(Suit.SPADES, Rank.TWO),
+            ],
+            "P2": [
+                Card(Suit.CLUBS, Rank.TWO),
+                Card(Suit.SPADES, predicted_rank),
+            ],
+            "P3": [Card(Suit.CLUBS, Rank.THREE), Card(Suit.SPADES, Rank.THREE)],
+            "P4": [Card(Suit.CLUBS, Rank.FOUR), Card(Suit.SPADES, Rank.FOUR)],
+        },
+    )
+
+
+def _configure_prediction_and_replay_hands(engine):
+    _configure_prediction_hands(engine, "scenario_22_20")
+    replay_instance = _instance_for_number(engine, 20)
+    engine.skill_engine.pool._move(
+        replay_instance.instance_id,
+        SkillLocation.HELD,
+        owner_player_id="P1",
+    )
+    engine.skill_engine.pool.assert_conservation()
 
 
 class ScenarioBotPolicy(BotPolicy):
+    TARGETED_SCENARIOS = {
+        "scenario_12", "scenario_12_fallback", "scenario_12_14", "scenario_12_17",
+        "scenario_22", "scenario_22_20", "scenario_22_17", "scenario_12_22",
+        "scenario_12_23", "scenario_22_24", "scenario_25", "scenario_25_05",
+        "scenario_25_16", "scenario_16_25", "scenario_25_19", "scenario_25_final",
+    }
+
     def __init__(self, desired_numbers=(), scenario_name=None, seed=None):
         super().__init__(seed=seed)
         self.desired_numbers = tuple(desired_numbers)
@@ -104,17 +275,191 @@ class ScenarioBotPolicy(BotPolicy):
                         include_state_revision=True,
                     )
         window = view.get("skill_window") or {}
+        if view.get("current_phase") == "player_turn" and self.scenario_name in {"scenario_23", "scenario_24"}:
+            target_ranks = (
+                (Rank.TWO.value, Rank.FOUR.value)
+                if self.scenario_name == "scenario_23"
+                else (Rank.TWO.value, Rank.THREE.value)
+            )
+            trick_number = view.get("trick_number", 1)
+            if 1 <= trick_number <= 2:
+                legal = view.get("legal_cards", ())
+                chosen_rank = target_ranks[trick_number - 1]
+                candidates = [item for item in legal if item.get("rank") == chosen_rank]
+                if candidates:
+                    return self._request(
+                        "PLAY_CARD",
+                        {"card": candidates[0]},
+                        view,
+                    )
+        if view.get("current_phase") == "player_turn" and self.scenario_name in {"scenario_22", "scenario_22_20"}:
+            trick_number = view.get("trick_number", 1)
+            player_id = view.get("player_id")
+            predicted_rank = 13 if self.scenario_name == "scenario_22_20" else 14
+            # In the combined scenario, the BEFORE_PLAY window must deploy
+            # skill 20 before P1 submits the deterministic second-trick card.
+            # The normal skill-window branch below owns that action.
+            if self.scenario_name == "scenario_22_20" and trick_number == 2:
+                skill_window = view.get("skill_window") or {}
+                if skill_window.get("phase") == "BEFORE_PLAY":
+                    available_numbers = {
+                        item.get("skill_number")
+                        for item in view.get("skill_hand", ())
+                        if item.get("instance_id") in skill_window.get("allowed_skill_ids", ())
+                    }
+                    if 20 in available_numbers:
+                        pass
+                    else:
+                        skill_window = {}
+                if skill_window.get("phase") == "BEFORE_PLAY":
+                    # Let the skill-window handler below submit USE_SKILL.
+                    desired = None
+                else:
+                    desired = {
+                        (1, "P1"): ("Clubs", 14),
+                        (1, "P2"): ("Clubs", 2),
+                        (1, "P3"): ("Clubs", 3),
+                        (1, "P4"): ("Clubs", 4),
+                        (2, "P1"): ("Spades", 2),
+                        (2, "P2"): ("Spades", predicted_rank),
+                        (2, "P3"): ("Spades", 3),
+                        (2, "P4"): ("Spades", 4),
+                    }.get((trick_number, player_id))
+            else:
+                desired = {
+                    (1, "P1"): ("Clubs", 14),
+                    (1, "P2"): ("Clubs", 2),
+                    (1, "P3"): ("Clubs", 3),
+                    (1, "P4"): ("Clubs", 4),
+                    (2, "P1"): ("Spades", 2),
+                    (2, "P2"): ("Spades", predicted_rank),
+                    (2, "P3"): ("Spades", 3),
+                    (2, "P4"): ("Spades", 4),
+                }.get((trick_number, player_id))
+            if desired is not None:
+                legal = view.get("legal_cards", ())
+                candidates = [
+                    item for item in legal
+                    if item.get("suit") == desired[0] and item.get("rank") == desired[1]
+                ]
+                if candidates:
+                    return self._request("PLAY_CARD", {"card": candidates[0]}, view)
+        if window.get("phase") == "PRE_BIDDING" and window.get("player_id") == view.get("player_id"):
+            available = {
+                item.get("skill_number"): item
+                for item in view.get("skill_hand", ())
+                if item.get("instance_id") in window.get("allowed_skill_ids", ())
+            }
+            if 18 in available:
+                return self._request(
+                    "USE_SKILL",
+                    {
+                        "window_id": view["action_window"],
+                        "instance_id": available[18]["instance_id"],
+                        "skill_parameters": {"level": 1, "strain": "clubs"},
+                    },
+                    view,
+                    include_state_revision=False,
+                )
+        if view.get("current_phase") == "bidding" and self.scenario_name in {"scenario_18", "scenario_18_13"}:
+            if not any(item.get("bid") for item in view.get("bidding_history", ())):
+                return self._request(
+                    "BID",
+                    {"level": 1, "strain": "clubs"},
+                    view,
+                )
+        if view.get("current_phase") == "bidding" and self.scenario_name == "scenario_18_pass":
+            return self._request("PASS", {}, view)
+        if window.get("phase") == "BEFORE_BID" and window.get("player_id") == view.get("player_id"):
+            available = {
+                item.get("skill_number"): item
+                for item in view.get("skill_hand", ())
+                if item.get("instance_id") in window.get("allowed_skill_ids", ())
+            }
+            if self.scenario_name in {"scenario_01", "scenario_01_end"} and 1 in available:
+                return self._request(
+                    "USE_SKILL",
+                    {
+                        "window_id": view["action_window"],
+                        "instance_id": available[1]["instance_id"],
+                        "skill_parameters": {},
+                    },
+                    view,
+                    include_state_revision=False,
+                )
         if window.get("phase") == "BEFORE_PLAY" and window.get("player_id") == view.get("player_id"):
             available = {
                 item.get("skill_number"): item
                 for item in view.get("skill_hand", ())
                 if item.get("instance_id") in window.get("allowed_skill_ids", ())
             }
+            if self.scenario_name in self.TARGETED_SCENARIOS:
+                desired_available = set(self.desired_numbers) & {
+                    item.get("skill_number") for item in available.values()
+                }
+                if not desired_available:
+                    return self._request(
+                        "SKIP_SKILL",
+                        {"window_id": view["action_window"]},
+                        view,
+                        include_state_revision=False,
+                    )
+            if self.scenario_name in {"scenario_12", "scenario_12_fallback", "scenario_12_14", "scenario_12_17", "scenario_12_22", "scenario_12_23"} and 12 in available:
+                targets = window.get("allowed_targets_12", ())
+                if targets:
+                    target_id = next(
+                        (item["player_id"] for item in targets if item["player_id"] == "P3"),
+                        targets[0]["player_id"],
+                    )
+                    return self._request(
+                        "USE_SKILL",
+                        {
+                            "window_id": view["action_window"],
+                            "instance_id": available[12]["instance_id"],
+                            "skill_parameters": {"target_player_id": target_id},
+                        },
+                        view,
+                        include_state_revision=False,
+                    )
+            if self.scenario_name in {"scenario_22", "scenario_22_20", "scenario_22_17", "scenario_12_22", "scenario_22_24"} and 22 in available:
+                targets = window.get("allowed_targets_22", ())
+                if targets:
+                    prediction_rank = 13 if self.scenario_name == "scenario_22_20" else 14
+                    return self._request(
+                        "USE_SKILL",
+                        {
+                            "window_id": view["action_window"],
+                            "instance_id": available[22]["instance_id"],
+                            "skill_parameters": {
+                                "target_player_id": "P2",
+                                "card": {"suit": "Spades", "rank": prediction_rank},
+                            },
+                        },
+                        view,
+                        include_state_revision=False,
+                    )
+            if self.scenario_name in {"scenario_25", "scenario_25_05", "scenario_25_16", "scenario_16_25", "scenario_25_19", "scenario_25_final"} and 25 in available:
+                targets = window.get("allowed_targets_25", ())
+                if targets:
+                    return self._request(
+                        "USE_SKILL",
+                        {
+                            "window_id": view["action_window"],
+                            "instance_id": available[25]["instance_id"],
+                            "skill_parameters": {"target_player_id": "P2"},
+                        },
+                        view,
+                        include_state_revision=False,
+                    )
             if self.scenario_name == "scenario_07" and 7 in available and view.get("trick_number", 1) <= 1:
                 return self._request("SKIP_SKILL", {"window_id": view["action_window"]}, view, include_state_revision=False)
-            if self.scenario_name in {
-                "scenario_17_05", "scenario_02_05", "scenario_16_05"
-            } and 5 in available:
+            if (
+                self.scenario_name in {
+                "scenario_17_05", "scenario_02_05", "scenario_16_05",
+                "scenario_06_05", "scenario_09_05", "scenario_21_05", "scenario_15_05",
+                }
+                and 5 in available
+            ):
                 return self._request(
                     "USE_SKILL",
                     {"window_id": view["action_window"], "instance_id": available[5]["instance_id"], "skill_parameters": {"count": 1}},
@@ -123,7 +468,7 @@ class ScenarioBotPolicy(BotPolicy):
                 )
             if self.scenario_name in {
                 "scenario_17", "scenario_17_05", "scenario_17_02",
-                "scenario_17_02_20", "scenario_17_16_final",
+                "scenario_17_02_20", "scenario_17_16_final", "scenario_17_02_03",
             } and 17 in available:
                 return self._request(
                     "USE_SKILL",
@@ -135,7 +480,125 @@ class ScenarioBotPolicy(BotPolicy):
                     view,
                     include_state_revision=False,
                 )
-            if 20 in available:
+            if self.scenario_name in {"scenario_14", "scenario_14_nt", "scenario_14_02", "scenario_14_21", "scenario_14_19_21"} and 14 in available:
+                return self._request(
+                    "USE_SKILL",
+                    {
+                        "window_id": view["action_window"],
+                        "instance_id": available[14]["instance_id"],
+                        "skill_parameters": {"trump": "no_trump" if self.scenario_name == "scenario_14_nt" else "hearts"},
+                    },
+                    view,
+                    include_state_revision=False,
+                )
+            if self.scenario_name in {
+                "scenario_15", "scenario_15_02", "scenario_15_21", "scenario_15_04",
+                "scenario_15_05", "scenario_15_06", "scenario_15_09", "scenario_15_20",
+                "scenario_17_15",
+            } and 15 in available:
+                return self._request(
+                    "USE_SKILL",
+                    {"window_id": view["action_window"], "instance_id": available[15]["instance_id"], "skill_parameters": {}},
+                    view,
+                    include_state_revision=False,
+                )
+            if self.scenario_name in {"scenario_23", "scenario_23_20", "scenario_23_24", "scenario_all_multipliers"} and 23 in available:
+                return self._request(
+                    "USE_SKILL",
+                    {"window_id": view["action_window"], "instance_id": available[23]["instance_id"], "skill_parameters": {}},
+                    view,
+                    include_state_revision=False,
+                )
+            if self.scenario_name == "scenario_24" and 24 in available:
+                return self._request(
+                    "USE_SKILL",
+                    {"window_id": view["action_window"], "instance_id": available[24]["instance_id"], "skill_parameters": {}},
+                    view,
+                    include_state_revision=False,
+                )
+            if self.scenario_name in {"scenario_19", "scenario_19_16", "scenario_19_21", "scenario_14_19_21"} and 19 in available:
+                return self._request(
+                    "USE_SKILL",
+                    {
+                        "window_id": view["action_window"],
+                        "instance_id": available[19]["instance_id"],
+                        "skill_parameters": {},
+                    },
+                    view,
+                    include_state_revision=False,
+                )
+            if self.scenario_name in {"scenario_21", "scenario_19_21", "scenario_14_21", "scenario_21_05", "scenario_14_19_21", "scenario_15_21"} and 21 in available:
+                return self._request(
+                    "USE_SKILL",
+                    {
+                        "window_id": view["action_window"],
+                        "instance_id": available[21]["instance_id"],
+                        "skill_parameters": {"suit": "hearts"},
+                    },
+                    view,
+                    include_state_revision=False,
+                )
+            if self.scenario_name in {"scenario_14_02", "scenario_14_19_21", "scenario_15_02"} and 2 in available:
+                targets = window.get("allowed_targets", ())
+                if targets:
+                    return self._request(
+                        "USE_SKILL",
+                        {
+                            "window_id": view["action_window"],
+                            "instance_id": available[2]["instance_id"],
+                            "skill_parameters": {"target_player_id": targets[0]["player_id"]},
+                        },
+                        view,
+                        include_state_revision=False,
+                    )
+            if self.scenario_name in {
+                "scenario_04", "scenario_04_02", "scenario_06_04", "scenario_09_04", "scenario_15_04"
+            } and 4 in available:
+                return self._request(
+                    "USE_SKILL",
+                    {
+                        "window_id": view["action_window"],
+                        "instance_id": available[4]["instance_id"],
+                        "skill_parameters": {},
+                    },
+                    view,
+                    include_state_revision=False,
+                )
+            if self.scenario_name in {
+                "scenario_06", "scenario_06_05", "scenario_06_04", "scenario_06_20", "scenario_15_06"
+            } and 6 in available:
+                targets = window.get("allowed_targets_06", ())
+                if targets:
+                    return self._request(
+                        "USE_SKILL",
+                        {
+                            "window_id": view["action_window"],
+                            "instance_id": available[6]["instance_id"],
+                            "skill_parameters": {
+                                "target_player_id": targets[0]["player_id"]
+                            },
+                        },
+                        view,
+                        include_state_revision=False,
+                    )
+            if self.scenario_name in {
+                "scenario_09", "scenario_09_04", "scenario_09_05", "scenario_09_16", "scenario_15_09"
+            } and 9 in available:
+                targets = window.get("allowed_targets_09", ())
+                if targets:
+                    return self._request(
+                        "USE_SKILL",
+                        {
+                            "window_id": view["action_window"],
+                            "instance_id": available[9]["instance_id"],
+                            "skill_parameters": {
+                                "target_player_id": targets[0]["player_id"]
+                            },
+                        },
+                        view,
+                        include_state_revision=False,
+                    )
+            if 20 in available and self.scenario_name in {"scenario_20", "scenario_20_target", "scenario_02_20", "scenario_17_02_20", "scenario_03_20", "scenario_17_20", "scenario_15_20", "scenario_23_20", "scenario_22_20"}:
                 targets = window.get("allowed_targets_20", ())
                 if targets:
                     return self._request(
@@ -146,6 +609,50 @@ class ScenarioBotPolicy(BotPolicy):
                             "skill_parameters": {
                                 "target_player_id": targets[0]["player_id"]
                             },
+                        },
+                        view,
+                        include_state_revision=False,
+                    )
+            if self.scenario_name in {"scenario_08", "scenario_08_13", "scenario_08_16"} and 8 in available:
+                return self._request(
+                    "USE_SKILL",
+                    {"window_id": view["action_window"], "instance_id": available[8]["instance_id"], "skill_parameters": {}},
+                    view,
+                    include_state_revision=False,
+                )
+            if self.scenario_name in {"scenario_10", "scenario_10_trap"} and 10 in available:
+                targets = window.get("allowed_targets_10", ())
+                if targets:
+                    return self._request(
+                        "USE_SKILL",
+                        {
+                            "window_id": view["action_window"],
+                            "instance_id": available[10]["instance_id"],
+                            "skill_parameters": {"target_player_id": targets[0]["player_id"]},
+                        },
+                        view,
+                        include_state_revision=False,
+                    )
+            if self.scenario_name == "scenario_11" and 11 in available and view.get("own_hand"):
+                return self._request(
+                    "USE_SKILL",
+                    {
+                        "window_id": view["action_window"],
+                        "instance_id": available[11]["instance_id"],
+                        "skill_parameters": {"card": view["own_hand"][0]},
+                    },
+                    view,
+                    include_state_revision=False,
+                )
+            if self.scenario_name in {"scenario_03", "scenario_02_03", "scenario_17_02_03", "scenario_03_20"} and 3 in available:
+                targets = window.get("allowed_targets", ())
+                if targets:
+                    return self._request(
+                        "USE_SKILL",
+                        {
+                            "window_id": view["action_window"],
+                            "instance_id": available[3]["instance_id"],
+                            "skill_parameters": {"target_player_id": targets[0]["player_id"]},
                         },
                         view,
                         include_state_revision=False,
@@ -172,12 +679,21 @@ class ScenarioBotPolicy(BotPolicy):
                         view,
                         include_state_revision=False,
                     )
+            if self.scenario_name in {"scenario_23", "scenario_24"}:
+                return self._request(
+                    "SKIP_SKILL",
+                    {"window_id": view["action_window"]},
+                    view,
+                    include_state_revision=False,
+                )
         action = super().choose_action(view)
         return action
 
 
 def _policy_for(player_id, scenario_name, seed):
     desired = [number for number, owner in SCENARIOS[scenario_name]["owners"].items() if owner == player_id]
+    if scenario_name == "scenario_22_20" and player_id == "P1":
+        desired = [22, 20]
     return ScenarioBotPolicy(desired, scenario_name=scenario_name, seed=seed)
 
 
@@ -254,7 +770,7 @@ def run_external_scenario_bots(scenario_name, host="127.0.0.1", port=8765, seed=
 
 
 def build_argument_parser():
-    parser = argparse.ArgumentParser(description="Phase 6A/6B trusted skill scenarios")
+    parser = argparse.ArgumentParser(description="Trusted Phase 6A/6B/7A/7B/7C skill scenarios")
     parser.add_argument("--scenario", choices=tuple(SCENARIOS))
     parser.add_argument("--server", action="store_true", help="Start a scenario server for one human plus three bots")
     parser.add_argument("--bots", action="store_true", help="Attach three scenario-aware bots to an existing scenario server")
@@ -282,7 +798,7 @@ def main(argv=None):
         try:
             server.start()
             print(server.startup_message())
-            print(f"Phase 6A 情境：{args.scenario}；請先連入一位真人，再執行同情境的 --bots 連入三個 Bot。")
+            print(f"技能情境：{args.scenario}；請先連入一位真人，再執行同情境的 --bots 連入三個 Bot。")
             server.wait_until_stopped()
         except KeyboardInterrupt:
             pass
@@ -306,16 +822,19 @@ def main(argv=None):
             f"skill_activations={len(result.skill_activations)} "
             f"resolved={len(result.skill_resolutions)} "
             f"natural_failures={len(result.skill_failures)} "
-            f"disc_cancellations={len(result.skill_cancellations)}"
+            f"disc_cancellations={len(result.skill_cancellations)} "
+            f"rejected={len(result.skill_rejections)}"
         )
     used = Counter()
     resolved = Counter()
     failed = Counter()
     cancelled = Counter()
+    rejected = Counter()
     seen_used = set()
     seen_resolved = set()
     seen_failed = set()
     seen_cancelled = set()
+    seen_rejected = set()
     for result in results:
         for event in result.skill_activations:
             key = (
@@ -359,12 +878,19 @@ def main(argv=None):
             cancelled[int(number)] += 1
             disc_number = event.get("disc_skill_number", 17)
             cancelled[int(disc_number)] += 1
+        for event in result.skill_rejections:
+            number = event.get("skill_number")
+            key = (result.name, event.get("request_id"))
+            if key in seen_rejected or not str(number).isdigit():
+                continue
+            seen_rejected.add(key)
+            rejected[int(number)] += 1
     print(
         "技能統計："
         + "；".join(
             f"#{number:02d} 使用{used[number]} 成功{resolved[number]} "
-            f"自然失效{failed[number]} 被DISC抵銷{cancelled[number]}"
-            for number in sorted(set(used) | set(resolved) | set(failed) | set(cancelled))
+            f"自然失效{failed[number]} 被DISC抵銷{cancelled[number]} 拒絕{rejected[number]}"
+            for number in sorted(set(used) | set(resolved) | set(failed) | set(cancelled) | set(rejected))
         )
     )
     return 0 if all(result.completed for result in results) else 1

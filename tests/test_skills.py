@@ -179,12 +179,43 @@ def test_all_pass_redeal_keeps_skills_and_does_not_restart_selection():
         for player in players
     }
     reward_before = engine.skill_engine.reward_instance_id
+    # Phase 7B-2 adds a real PRE_BIDDING window when a selected 18 is held.
+    # This legacy all-pass test deliberately skips it before exercising the
+    # original redeal invariant.
+    while engine.phase == GamePhase.PRE_BIDDING:
+        player = engine.current_player
+        if player is None or engine.action_window is None:
+            break
+        result = engine.handle_action(
+            player.player_id,
+            ActionRequest(
+                request_id=f"pre-pass-{player.player_id}",
+                action_type=ActionType.SKIP_SKILL,
+                parameters={"window_id": engine.action_window},
+                expected_action_window=engine.action_window,
+            ),
+        )
+        assert result.accepted
     for index, player in enumerate(players):
         result = engine.handle_action(
             player.player_id,
             ActionRequest(
                 request_id=f"pass-{index}",
                 action_type=ActionType.PASS,
+                expected_action_window=engine.action_window,
+            ),
+        )
+        assert result.accepted
+    while engine.phase == GamePhase.PRE_BIDDING:
+        player = engine.current_player
+        if player is None or engine.action_window is None:
+            break
+        result = engine.handle_action(
+            player.player_id,
+            ActionRequest(
+                request_id=f"redeal-pre-pass-{player.player_id}",
+                action_type=ActionType.SKIP_SKILL,
+                parameters={"window_id": engine.action_window},
                 expected_action_window=engine.action_window,
             ),
         )

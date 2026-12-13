@@ -417,7 +417,11 @@ class GameServer:
             # This is a trusted local test hook.  It is never reachable as a
             # client action and is intentionally applied before the first
             # PlayerView is sent.
-            self.scenario_setup(self.engine)
+            after_selection = self.scenario_setup(self.engine)
+            if after_selection is not None:
+                if not callable(after_selection):
+                    raise TypeError("scenario_setup must return a callable or None")
+                self.engine._trusted_after_skill_selection = after_selection
         self._broadcast(
             MessageType.GAME_STARTED,
             {

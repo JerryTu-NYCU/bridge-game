@@ -17,6 +17,7 @@ PHASE_NAMES = {
     "bidding": "叫牌",
     "skill_selection": "選擇功能牌",
     "post_bidding": "合約後技能",
+    "before_bid": "叫牌前技能",
     "before_play": "出牌前技能",
     "skill_activation": "使用功能牌",
     "player_turn": "出牌",
@@ -58,20 +59,34 @@ class NetworkTableRenderer:
         return "\n".join(lines)
 
     def _header(self, view):
+        trick_number = view.get("trick_number", "-")
+        if view.get("current_phase") in {"skill_selection", "bidding", "before_bid"} or not trick_number:
+            trick_number = "-"
         return self._header_line(
             f"第 {view.get('round_number', '-')} 輪 / 4  |  "
-            f"第 {view.get('trick_number', '-')} 墩 / 13  |  你在下方"
+            f"第 {trick_number} 墩 / 13  |  你在下方"
         )
 
     def _game_info(self, view):
         contract = view.get("contract") or {}
         trick = self._displayed_trick(view)
-        lead = self._trump_text(trick.get("lead_suit")) if trick else "-"
+        current = view.get("current_trick") or {}
+        lead = self._trump_text(current.get("lead_suit")) if current.get("plays") else "-"
+        actual_trump = self._trump_text(
+            current.get("actual_trump", contract.get("trump"))
+        )
         phase = PHASE_NAMES.get(str(view.get("current_phase", "")), "等待")
+        eligible = view.get("winner_eligible_player_ids") or [
+            item.get("player_id") for item in view.get("players", ())
+        ]
+        eligible_text = ",".join(str(item) for item in eligible)
         return (
             f"遊戲：{phase:<6}  合約：{self._contract_text(contract):<8}  "
-            f"王牌：{self._trump_text(contract.get('trump')):<3}  首引：{lead:<3}  "
-            f"你的本輪倍率：{view.get('personal_round_multiplier', '1')}"
+            f"合約王牌：{self._trump_text(contract.get('trump')):<3}  "
+            f"本墩王牌：{actual_trump:<3}  首引：{lead:<3}  "
+            f"本輪加分：{view.get('personal_round_bonus', 0)}  "
+            f"你的本輪倍率：{view.get('personal_round_multiplier', '1')}  "
+            f"贏墩資格：{eligible_text}"
         )
 
     def _bid_info(self, view):
@@ -187,6 +202,19 @@ class NetworkTableRenderer:
 
     def _hand_section(self, view):
         cards = list(view.get("own_hand", ()))
+        if view.get("flash_active"):
+            legal_tokens = {
+                item.get("token") for item in view.get("legal_cards", ())
+            }
+            lines = ["你的手牌（Flash 生效中；白牌位置，* = 合法出牌）"]
+            pending = view.get("pending_replay")
+            if pending:
+                lines.append("敗者食塵：原牌已撤回，請選另一張合法白牌")
+            items = [
+                (index, {"hidden": True}, "*" if item.get("token") in legal_tokens else "-")
+                for index, item in enumerate(cards, 1)
+            ]
+            return "\n".join(lines + [self._hand_row("白牌", items)])
         legal = {self._card_key(card) for card in view.get("legal_cards", ())}
         if not cards:
             return "你的手牌\n（無手牌）"
@@ -205,6 +233,14 @@ class NetworkTableRenderer:
             lines.append(
                 f"敗者食塵：{self.card_text(pending.get('card', {}))} 已撤回，請選另一張合法牌"
             )
+        if view.get("hand_display_shuffled"):
+            items = [
+                (index, card, "*" if self._card_key(card) in legal else "-")
+                for index, card in enumerate(cards, 1)
+            ]
+            lines.append("手牌目前受眼花撩亂影響，依 Server 亂序顯示")
+            lines.append(self._hand_row("亂序", items))
+            return "\n".join(lines)
         for suit in SUIT_ORDER:
             if groups[suit]:
                 lines.append(self._hand_row(SUIT_NAMES[suit], groups[suit]))
@@ -264,7 +300,7 @@ class NetworkTableRenderer:
             else:
                 lines.append("  請輸入 1、2 或 3 選擇功能牌")
         window = view.get("skill_window") or {}
-        if window.get("phase") in {"POST_BIDDING", "BEFORE_PLAY"}:
+        if window.get("phase") in {"PRE_BIDDING", "BEFORE_BID", "POST_BIDDING", "BEFORE_PLAY"}:
             lines.extend(["", "目前可用功能牌："])
             allowed = set(window.get("allowed_skill_ids", ()))
             available = [item for item in hand if item.get("instance_id") in allowed]
@@ -279,7 +315,7 @@ class NetworkTableRenderer:
                         f"{item.get('player_id')}({item.get('name')})"
                         for item in window["allowed_targets"]
                     )
-                    lines.append(f"  02 可選目標：{targets}")
+                    lines.append(f"  02／03 可選目標：{targets}")
                 for number, key in ((20, "allowed_targets_20"), (16, "allowed_targets_16")):
                     if window.get(key):
                         targets = ", ".join(
@@ -287,8 +323,34 @@ class NetworkTableRenderer:
                             for item in window[key]
                         )
                         lines.append(f"  {number:02d} 可選目標：{targets}")
+                for number, key in ((12, "allowed_targets_12"), (22, "allowed_targets_22"), (25, "allowed_targets_25")):
+                    if window.get(key):
+                        targets = ", ".join(
+                            f"{item.get('player_id')}({item.get('name')})"
+                            for item in window[key]
+                        )
+                        lines.append(f"  {number:02d} 可選目標：{targets}")
+                if window.get("allowed_targets_10"):
+                    targets = ", ".join(
+                        f"{item.get('player_id')}({item.get('name')})"
+                        for item in window["allowed_targets_10"]
+                    )
+                    lines.append(f"  10 可選目標：{targets}")
+                for number, key in ((6, "allowed_targets_06"), (9, "allowed_targets_09")):
+                    if window.get(key):
+                        targets = ", ".join(
+                            f"{item.get('player_id')}({item.get('name')})"
+                            for item in window[key]
+                        )
+                        lines.append(f"  {number:02d} 可選目標：{targets}")
+                if any(item.get("skill_number") == 11 for item in available):
+                    lines.append("  11 查詢格式：11 AS、11 10H（只回報該牌位置）")
                 if window.get("allowed_counts"):
                     lines.append(f"  05 可交換張數：{', '.join(map(str, window['allowed_counts']))}")
+                if any(item.get("skill_number") == 18 for item in available):
+                    lines.append("  18 預測格式：18 3 nt（只接受 1–7 級正式合約）")
+                if any(item.get("skill_number") == 22 for item in available):
+                    lines.append("  22 預測格式：22 P2 AS（不會驗證目標是否持有該牌）")
                 lines.append("  輸入功能牌編號，或輸入 Skip")
             else:
                 lines.append("  （沒有可使用的已實作功能牌）")
@@ -299,7 +361,7 @@ class NetworkTableRenderer:
                     "",
                     f"秘密交換：請選擇 {window.get('choice_count', '?')} 張牌",
                     "  可選牌：" + "  ".join(
-                        f"{index + 1}:{self.card_text(card)}"
+                        f"{index + 1}:{'白牌' if card.get('hidden') else self.card_text(card)}"
                         for index, card in enumerate(options)
                     ),
                 ]
@@ -325,6 +387,18 @@ class NetworkTableRenderer:
                 lines.append(
                     f"    #{effect.get('skill_number', '?')} {effect.get('name', '功能牌')}｜"
                     f"{effect.get('effect_summary', '效果說明待補')}"
+                )
+        exposures = view.get("public_hand_exposures", ())
+        if exposures:
+            lines.append("  公開手牌資訊：")
+            by_player = {}
+            for exposure in exposures:
+                by_player.setdefault(exposure.get("player_id"), []).append(
+                    self.card_text(exposure.get("card"))
+                )
+            for player_id, cards in by_player.items():
+                lines.append(
+                    f"    {self._name(view, player_id)}：{', '.join(cards)}"
                 )
         return lines
 
@@ -378,6 +452,57 @@ class NetworkTableRenderer:
                 )
             elif event_type == "SKILL_SEAT_TEAM_SWAPPED":
                 text = "上書大人可真機靈：座位與隊伍已交換"
+            elif event_type == "SKILL_SEATS_SWAPPED":
+                text = "乾坤大挪移：座位已交換，隊伍不變"
+            elif event_type == "SKILL_DUEL_ESTABLISHED":
+                text = (
+                    f"誅伏賜死：{self._name(view, payload.get('owner_player_id'))} 與 "
+                    f"{self._name(view, payload.get('target_player_id'))} 決鬥"
+                )
+            elif event_type == "SKILL_PREDICTION_HIT":
+                text = (
+                    f"傑傑傑生效：{self._name(view, payload.get('target_player_id'))} "
+                    "本墩失去贏墩資格"
+                )
+            elif event_type == "SKILL_CARD_LOCATION_RESULT":
+                location = payload.get("location")
+                if location == "player_hand":
+                    text = f"隱者之紫：{self.card_text(payload.get('card'))} 在{self._name(view, payload.get('player_id'))}手中"
+                else:
+                    text = f"隱者之紫：{self.card_text(payload.get('card'))} 在本輪牌海"
+            elif event_type == "SKILL_CARD_QUERY_FAILED":
+                text = f"隱者之紫：查詢失效（{payload.get('reason', '目前墩桌面')}）"
+            elif event_type == "SKILL_STOLEN_CARD_RECEIVED":
+                text = f"怪到積德：你取得 #{payload.get('skill_number', '?')} {payload.get('skill_name', '功能牌')}"
+            elif event_type == "SKILL_CARD_STOLEN":
+                text = "怪到積德：你的一張未使用功能牌被偷走"
+            elif event_type == "SKILL_HAND_REVEALED":
+                text = (
+                    f"嘿嘿嘿：{self._name(view, payload.get('target_player_id'))} "
+                    "的部分手牌已公開"
+                )
+            elif event_type == "SKILL_HAND_DISPLAY_SHUFFLED":
+                text = (
+                    f"眼花撩亂：{self._name(view, payload.get('target_player_id'))} "
+                    "的手牌顯示已亂序"
+                )
+            elif event_type == "SKILL_HANDS_REDEALT":
+                text = "聽說你牌很好：尚未出手的普通手牌已重新洗牌"
+            elif event_type == "SKILL_TRUMP_OVERRIDE_APPLIED":
+                text = (
+                    f"我說的蒜：第 {payload.get('trick_number', '?')} 墩實際王牌改為 "
+                    f"{self._trump_text(payload.get('actual_trump'))}"
+                )
+            elif event_type == "SKILL_LEADERSHIP_TRANSFERRED":
+                text = (
+                    f"換我了啦：{self._name(view, payload.get('owner_player_id'))} "
+                    "取得下一墩首引"
+                )
+            elif event_type == "SKILL_LEAD_SUIT_RESTRICTION_APPLIED":
+                text = (
+                    f"別天神：{self._name(view, payload.get('target_player_id'))} "
+                    f"只能以 {SUIT_NAMES.get(str(payload.get('suit', '')).lower(), payload.get('suit', '?'))} 首引"
+                )
             elif event_type == "ROUND_COMPLETED":
                 text = "本輪結算完成"
             else:
@@ -394,7 +519,7 @@ class NetworkTableRenderer:
             if window.get("submitted"):
                 return "等待：其他玩家完成秘密交換"
             return "操作：輸入要交換的手牌編號（逗號分隔）"
-        if window.get("phase") in {"POST_BIDDING", "BEFORE_PLAY"}:
+        if window.get("phase") in {"PRE_BIDDING", "BEFORE_BID", "POST_BIDDING", "BEFORE_PLAY"}:
             return "操作：輸入功能牌編號或 Skip"
         if phase == "bidding":
             return "操作：輸入叫牌（例如 1 clubs）或 Pass"

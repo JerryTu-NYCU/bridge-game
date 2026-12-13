@@ -249,7 +249,7 @@ class NetworkClient:
         is_selection = phase == "skill_selection"
         skill_window = view.get("skill_window") or {}
         is_exchange = skill_window.get("phase") == "SKILL_EXCHANGE"
-        is_activation = skill_window.get("phase") in {"POST_BIDDING", "BEFORE_PLAY"}
+        is_activation = skill_window.get("phase") in {"PRE_BIDDING", "BEFORE_BID", "POST_BIDDING", "BEFORE_PLAY"}
         if is_selection:
             window = view.get("skill_window") or {}
             if "SELECT_SKILL" not in view.get("skill_actions", ()):
@@ -275,6 +275,8 @@ class NetworkClient:
             "skill_activation",
             "post_bidding",
             "before_play",
+            "before_bid",
+            "pre_bidding",
         } and not (is_exchange or is_activation):
             return
         window = view.get("action_window")
@@ -320,7 +322,12 @@ class NetworkClient:
                 if len(indexes) != count or any(not 0 <= index < len(view.get("own_hand", ())) for index in indexes):
                     raise ValueError("交換牌數量或編號不合法")
                 cards = [view["own_hand"][index] for index in indexes]
-                if any(cards[index] not in options for index in range(len(cards))):
+                if view.get("flash_active"):
+                    allowed_tokens = {item.get("token") for item in options}
+                    valid = all(item.get("token") in allowed_tokens for item in cards)
+                else:
+                    valid = all(cards[index] in options for index in range(len(cards)))
+                if not valid:
                     raise ValueError("只能選擇目前尚未出手且可交換的手牌")
                 action = ActionRequest(
                     request_id=request_id,
@@ -331,7 +338,7 @@ class NetworkClient:
                     },
                     expected_action_window=view["action_window"],
                 )
-            elif (view.get("skill_window") or {}).get("phase") in {"POST_BIDDING", "BEFORE_PLAY"}:
+            elif (view.get("skill_window") or {}).get("phase") in {"PRE_BIDDING", "BEFORE_BID", "POST_BIDDING", "BEFORE_PLAY"}:
                 skill_window = view.get("skill_window") or {}
                 owned = [
                     item for item in view.get("skill_hand", ())
@@ -355,18 +362,43 @@ class NetworkClient:
                     if selected is None:
                         raise ValueError("功能牌目前不可在此窗口使用")
                     parameters = {}
-                    if number == 2:
+                    if number in {2, 3, 6, 9, 12, 25}:
                         if len(parts) != 2:
-                            raise ValueError("02 需要輸入目標 Player ID")
+                            raise ValueError(f"{number:02d} 需要輸入目標 Player ID")
                         parameters["target_player_id"] = parts[1]
+                    elif number == 22:
+                        if len(parts) != 3:
+                            raise ValueError("22 需要輸入目標 Player ID 及預測牌面，例如 22 P2 AS")
+                        parameters["target_player_id"] = parts[1]
+                        parameters["card"] = self._parse_card_input(parts[2])
                     elif number == 5:
                         if len(parts) != 2:
                             raise ValueError("05 需要輸入交換張數 1、2 或 3")
                         parameters["count"] = int(parts[1])
-                    elif number in {16, 20}:
+                    elif number in {10, 16, 20}:
                         if len(parts) != 2:
                             raise ValueError(f"{number:02d} 需要輸入目標 Player ID")
                         parameters["target_player_id"] = parts[1]
+                    elif number == 14:
+                        if len(parts) != 2:
+                            raise ValueError("14 需要輸入臨時王牌，例如 hearts 或 nt")
+                        parameters["trump"] = self._parse_trump_input(parts[1])
+                    elif number == 21:
+                        if len(parts) != 2:
+                            raise ValueError("21 需要輸入首引花色，例如 hearts")
+                        parameters["suit"] = self._parse_suit_input(parts[1])
+                    elif number == 18:
+                        if len(parts) != 3:
+                            raise ValueError("18 需要輸入預測合約，例如 18 3 nt")
+                        parameters["level"] = int(parts[1])
+                        parameters["strain"] = self._parse_strain_input(parts[2])
+                    elif number in {15, 23, 24}:
+                        if len(parts) != 1:
+                            raise ValueError(f"{number:02d} 不需要額外參數")
+                    elif number == 11:
+                        if len(parts) != 2:
+                            raise ValueError("11 需要輸入牌面，例如 AS 或 10H")
+                        parameters["card"] = self._parse_card_input(parts[1])
                     action = ActionRequest(
                         request_id=request_id,
                         action_type=ActionType.USE_SKILL,
@@ -445,6 +477,53 @@ class NetworkClient:
             self._input_active -= 1
             if self.latest_view is not None:
                 self._print_view(self.latest_view)
+
+    @staticmethod
+    def _parse_card_input(value):
+        text = value.strip().upper()
+        if len(text) < 2:
+            raise ValueError("牌面格式不合法")
+        suit_map = {"C": "Clubs", "D": "Diamonds", "H": "Hearts", "S": "Spades"}
+        suit = suit_map.get(text[-1])
+        rank_text = text[:-1]
+        rank_map = {"J": 11, "Q": 12, "K": 13, "A": 14}
+        rank = rank_map.get(rank_text)
+        if rank is None:
+            try:
+                rank = int(rank_text)
+            except ValueError as error:
+                raise ValueError("牌面點數不合法") from error
+        if suit is None or not 2 <= rank <= 14:
+            raise ValueError("牌面格式不合法")
+        return {"suit": suit, "rank": rank}
+
+    @staticmethod
+    def _parse_suit_input(value):
+        aliases = {
+            "c": "clubs", "clubs": "clubs", "梅花": "clubs",
+            "d": "diamonds", "diamonds": "diamonds", "方塊": "diamonds",
+            "h": "hearts", "hearts": "hearts", "紅心": "hearts",
+            "s": "spades", "spades": "spades", "黑桃": "spades",
+        }
+        normalized = str(value).strip().lower()
+        try:
+            return aliases[normalized]
+        except KeyError as error:
+            raise ValueError("花色必須是 clubs、diamonds、hearts 或 spades") from error
+
+    @classmethod
+    def _parse_trump_input(cls, value):
+        normalized = str(value).strip().lower()
+        if normalized in {"nt", "no_trump", "no-trump", "無王"}:
+            return "no_trump"
+        return cls._parse_suit_input(value)
+
+    @classmethod
+    def _parse_strain_input(cls, value):
+        normalized = str(value).strip().lower()
+        if normalized in {"nt", "no_trump", "no-trump", "無王"}:
+            return "no_trump"
+        return cls._parse_suit_input(value)
 
     def _read_input(self, prompt, view):
         """Read an input value, handling the local 07 history shortcut."""

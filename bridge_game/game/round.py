@@ -85,7 +85,7 @@ class Round:
             trump=self.trump,
         )
 
-    def play_card(self, player, card):
+    def commit_card(self, player, card):
         if self.is_complete:
             raise ValueError("Round is already complete")
 
@@ -94,27 +94,42 @@ class Round:
 
         self.current_trick.play_card(player, card)
 
+        if not self.current_trick.is_complete:
+            self.current_player_index = (
+                self.current_player_index + 1
+            ) % len(self.players)
+
+    def resolve_current_trick(self, eligible_player_ids=None):
+        if self.is_complete:
+            raise ValueError("Round is already complete")
+        if not self.current_trick.is_complete:
+            raise ValueError("The current trick is not complete")
+
+        all_player_ids = {player.player_id for player, _ in self.current_trick.plays}
+        eligible = set(eligible_player_ids) if eligible_player_ids is not None else all_player_ids
+        self.current_trick.winner_eligibility = (
+            frozenset(eligible) if eligible != all_player_ids else None
+        )
+        winner = self.current_trick.winner()
+        self.completed_tricks.append(self.current_trick)
+
+        winner_index = self.players.index(winner)
+        self.current_leader_index = winner_index
+        self.current_player_index = winner_index
+
+        if not self.is_complete:
+            self.current_trick = Trick(
+                winner,
+                trump=self.trump,
+            )
+
+        return winner
+
+    def play_card(self, player, card):
+        self.commit_card(player, card)
+
         if self.current_trick.is_complete:
-            winner = self.current_trick.winner()
-
-            self.completed_tricks.append(self.current_trick)
-
-            winner_index = self.players.index(winner)
-
-            self.current_leader_index = winner_index
-            self.current_player_index = winner_index
-
-            if not self.is_complete:
-                self.current_trick = Trick(
-                    winner,
-                    trump=self.trump,
-                )
-
-            return winner
-
-        self.current_player_index = (
-            self.current_player_index + 1
-        ) % len(self.players)
+            return self.resolve_current_trick()
 
         return None
 

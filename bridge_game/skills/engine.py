@@ -1,5 +1,7 @@
 """Authoritative lifecycle coordinator for the optional skill-card system."""
 
+import secrets
+
 from bridge_game.skills.effects import (
     ActiveEffect,
     EffectResolver,
@@ -15,7 +17,7 @@ from bridge_game.game.serialization import card_to_dict
 class SkillEngine:
     """Own skill-card state while GameEngine remains the game-flow controller."""
 
-    def __init__(self, player_ids, random_source=None, enabled=False, registry=None):
+    def __init__(self, player_ids, random_source=None, enabled=False, registry=None, token_provider=None):
         self.player_ids = tuple(player_ids)
         if len(self.player_ids) != len(set(self.player_ids)):
             raise ValueError("SkillEngine player IDs must be unique")
@@ -35,6 +37,19 @@ class SkillEngine:
         self.selected_instance_ids = {}
         self.history_permissions = set()
         self.exchange_context = None
+        # Ordinary-card ownership remains on Player.hand.  These structures
+        # contain only presentation/permission state and never act as a
+        # second card ledger.
+        self.public_hand_exposures = {}
+        self.hand_display_orders = {}
+        self.randomized_hand_players = set()
+        # Flash is a presentation permission backed by an authoritative,
+        # per-player token map.  The map never becomes a second hand ledger.
+        self.flash_round_number = None
+        self.flash_trick_number = None
+        self._flash_tokens = {}
+        self._flash_cards = {}
+        self._flash_token_provider = token_provider or (lambda: f"flash-{secrets.token_urlsafe(18)}")
 
     def set_disc_resolver(self, resolver):
         """Install the authoritative DISC eligibility hook.
@@ -171,7 +186,7 @@ class SkillEngine:
         for effect in tuple(self.effects):
             if effect.resolution_status == "pending":
                 definition = self.pool.get(effect.instance_id).definition
-                if definition.is_trap:
+                if definition.is_trap and not effect.first_resolved:
                     self._emit_private(
                         effect.owner_player_id,
                         "SKILL_EFFECT_ENDED",
@@ -190,7 +205,196 @@ class SkillEngine:
         self.score_modifiers = []
         self.history_permissions.clear()
         self.exchange_context = None
+        self.public_hand_exposures.clear()
+        self.hand_display_orders.clear()
+        self.randomized_hand_players.clear()
+        self.clear_flash()
         self.pool.assert_conservation()
+
+    @staticmethod
+    def _normal_card_key(card):
+        suit_order = {"Clubs": 0, "Diamonds": 1, "Hearts": 2, "Spades": 3}
+        return (suit_order.get(card.suit.value, 99), card.rank.value)
+
+    def initialize_hand_display(self, players):
+        """Initialize server-owned presentation order for a fresh hand."""
+        for player in players:
+            self.hand_display_orders[player.player_id] = tuple(
+                sorted(player.hand.cards, key=self._normal_card_key)
+            )
+
+    def display_cards_for(self, player_id, cards):
+        """Return the authorized order for one player's own hand."""
+        current = tuple(cards)
+        order = tuple(
+            card for card in self.hand_display_orders.get(player_id, ())
+            if card in current
+        )
+        missing = tuple(card for card in current if card not in order)
+        if self.is_hand_randomized(player_id):
+            order += missing
+        else:
+            order = tuple(sorted(order + missing, key=self._normal_card_key))
+        self.hand_display_orders[player_id] = order
+        return order
+
+    def set_hand_display_after_change(self, player_id, cards):
+        """Keep a stable order after a card is played, exchanged, or dealt."""
+        current = tuple(cards)
+        if self.is_hand_randomized(player_id):
+            order = tuple(
+                card for card in self.hand_display_orders.get(player_id, ())
+                if card in current
+            )
+            self.hand_display_orders[player_id] = order + tuple(
+                card for card in current if card not in order
+            )
+        else:
+            self.hand_display_orders[player_id] = tuple(
+                sorted(current, key=self._normal_card_key)
+            )
+
+    def shuffle_hand_display(self, player_id, cards):
+        current = list(cards)
+        self.pool.random.shuffle(current)
+        self.hand_display_orders[player_id] = tuple(current)
+
+    def enable_hand_randomization(self, player_id, cards):
+        self._check_player(player_id)
+        self.randomized_hand_players.add(player_id)
+        self.shuffle_hand_display(player_id, cards)
+
+    def is_hand_randomized(self, player_id):
+        return player_id in self.randomized_hand_players
+
+    def refresh_randomized_hands(self, players):
+        for player in players:
+            if self.is_hand_randomized(player.player_id):
+                self.shuffle_hand_display(player.player_id, player.hand.cards)
+
+    def refresh_hand_displays_after_redeal(self, players):
+        """Rebuild display order without disabling 09."""
+        for player in players:
+            if self.is_hand_randomized(player.player_id):
+                self.shuffle_hand_display(player.player_id, player.hand.cards)
+            else:
+                self.set_hand_display_after_change(player.player_id, player.hand.cards)
+
+    def remove_display_card(self, card):
+        for player_id, order in tuple(self.hand_display_orders.items()):
+            self.hand_display_orders[player_id] = tuple(
+                item for item in order if item != card
+            )
+        for player_id, token_map in tuple(self._flash_tokens.items()):
+            token = next((key for key, value in token_map.items() if value == card), None)
+            if token is not None:
+                token_map.pop(token, None)
+                self._flash_cards.pop((player_id, token), None)
+
+    def _new_flash_token(self, player_id, used):
+        while True:
+            token = str(self._flash_token_provider())
+            if not token.startswith("flash-"):
+                token = f"flash-{token}"
+            if token not in used:
+                return token
+
+    def activate_flash(self, players, round_number, trick_number):
+        """Create stable opaque position tokens for the current Flash trick."""
+        self.clear_flash()
+        self.flash_round_number = round_number
+        self.flash_trick_number = trick_number
+        for player in players:
+            self.shuffle_hand_display(player.player_id, player.hand.cards)
+            token_map = {}
+            for card in self.hand_display_orders[player.player_id]:
+                token = self._new_flash_token(player.player_id, token_map)
+                token_map[token] = card
+                self._flash_cards[(player.player_id, token)] = card
+            self._flash_tokens[player.player_id] = token_map
+
+    def clear_flash(self):
+        self.flash_round_number = None
+        self.flash_trick_number = None
+        self._flash_tokens.clear()
+        self._flash_cards.clear()
+
+    def flash_active(self, player_id=None):
+        active = bool(self._flash_tokens)
+        if player_id is None:
+            return active
+        return player_id in self._flash_tokens
+
+    def flash_card_for_token(self, player_id, token):
+        if not self.flash_active(player_id):
+            raise ValueError("Flash selection is not active")
+        if not isinstance(token, str) or token not in self._flash_tokens[player_id]:
+            raise ValueError("Flash selection token is invalid")
+        return self._flash_tokens[player_id][token]
+
+    def flash_token_for_card(self, player_id, card):
+        if not self.flash_active(player_id):
+            raise ValueError("Flash selection is not active")
+        for token, candidate in self._flash_tokens[player_id].items():
+            if candidate == card:
+                return token
+        raise ValueError("Card is not available in the Flash hand")
+
+    def flash_options(self, player_id, cards, legal_cards=()):
+        """Return white-card options without exposing card identity."""
+        legal = set(legal_cards)
+        return tuple(
+            {
+                "token": token,
+                "hidden": True,
+                "legal": card in legal,
+            }
+            for token, card in self._flash_tokens.get(player_id, {}).items()
+            if card in cards
+        )
+
+    def refresh_flash_mappings(self, players):
+        """Invalidate and rebuild mappings after an atomic hand mutation."""
+        if not self.flash_active():
+            return
+        self.activate_flash(players, self.flash_round_number, self.flash_trick_number)
+
+    def add_public_hand_exposure(
+        self, effect_id, player_id, cards, round_number, trick_number
+    ):
+        for card in cards:
+            self.public_hand_exposures[card] = {
+                "effect_id": effect_id,
+                "player_id": player_id,
+                "round_number": round_number,
+                "trick_number": trick_number,
+                "card": card,
+            }
+
+    def remove_public_cards(self, cards):
+        for card in cards:
+            self.public_hand_exposures.pop(card, None)
+
+    def reconcile_public_hand_exposures(self, players):
+        owners = {
+            card: player.player_id
+            for player in players
+            for card in player.hand.cards
+        }
+        for card, exposure in tuple(self.public_hand_exposures.items()):
+            if owners.get(card) != exposure["player_id"]:
+                self.public_hand_exposures.pop(card, None)
+
+    def clear_trick_public_hand_exposures(self, round_number, trick_number):
+        for card, exposure in tuple(self.public_hand_exposures.items()):
+            if (
+                exposure["round_number"] == round_number
+                and exposure["trick_number"] == trick_number
+            ):
+                self.public_hand_exposures.pop(card, None)
+
+    def clear_public_hand_exposures(self):
+        self.public_hand_exposures.clear()
 
     def inventory(self, player_id):
         self._check_player(player_id)
@@ -375,13 +579,46 @@ class SkillEngine:
 
     def resolve_event(self, phase, event_type, payload=None):
         event = {"phase": phase, "event_type": event_type, "payload": dict(payload or {})}
-        results = self.resolver.resolve_all(self.effects, event, self)
+        # The three delayed lead/trump effects have a semantic order at the
+        # next trick boundary.  Seat/team changes must settle before a 19
+        # leadership transfer, and both must settle before 14's temporary
+        # trump is applied.  Activation sequence remains the tie-breaker.
+        priority = {"skill_16": 0, "skill_25": 0, "skill_19": 1, "skill_14": 2}
+        ordered_effects = tuple(
+            sorted(
+                self.effects,
+                key=lambda effect: (
+                    priority.get(effect.skill_id, 10) if event_type == "TRICK_START" else 10,
+                    effect.activation_sequence,
+                ),
+            )
+        )
+        results = self.resolver.resolve_all(ordered_effects, event, self)
         for result in results:
+            effect = next(item for item in self.effects if item.effect_id == result.effect_id)
+            definition = self.pool.get(effect.instance_id).definition
+            # Persistent public effects (07/13) resolve at their first
+            # successful deployment while remaining ACTIVE until cleanup.
+            if (
+                result.success
+                and result.status == "pending"
+                and effect.skill_id in {"skill_07", "skill_13", "skill_18", "skill_23", "skill_24"}
+            ):
+                self._emit_public(
+                    "SKILL_EFFECT_RESOLVED",
+                    {
+                        "effect_id": effect.effect_id,
+                        "status": "resolved",
+                        "skill_id": effect.skill_id,
+                        "skill_number": definition.skill_number,
+                        "skill_name": definition.name,
+                        "owner_player_id": effect.owner_player_id,
+                        "target_player_ids": list(effect.target_player_ids),
+                    },
+                )
             if result.status in {"resolved", "cancelled", "expired"}:
-                effect = next(item for item in self.effects if item.effect_id == result.effect_id)
                 if effect.instance_id in self.pool.active_ids():
                     self.pool.return_active(effect.instance_id)
-                definition = self.pool.get(effect.instance_id).definition
                 event_type = "SKILL_EFFECT_RESOLVED" if result.success else "SKILL_EFFECT_ENDED"
                 if result.disc_consumed:
                     disc_effect = next(
@@ -395,6 +632,19 @@ class SkillEngine:
                         disc_effect.resolution_status = "cancelled"
                         if disc_effect.instance_id in self.pool.active_ids():
                             self.pool.return_active(disc_effect.instance_id)
+                        disc_definition = self.pool.get(disc_effect.instance_id).definition
+                        self._emit_public(
+                            "SKILL_DISC_RESOLVED",
+                            {
+                                "effect_id": disc_effect.effect_id,
+                                "status": "resolved",
+                                "skill_id": disc_effect.skill_id,
+                                "skill_number": disc_definition.skill_number,
+                                "skill_name": disc_definition.name,
+                                "owner_player_id": disc_effect.owner_player_id,
+                                "target_effect_id": effect.effect_id,
+                            },
+                        )
                     disc_definition = (
                         self.pool.get(disc_effect.instance_id).definition
                         if disc_effect is not None
@@ -493,6 +743,8 @@ class SkillEngine:
                 "public_skill_effects": [],
                 "private_skill_events": [],
                 "private_active_effects": [],
+                "public_hand_exposures": [],
+                "hand_display_shuffled": False,
             }
         secret_window = self.windows.active_secret_window
         activation = next(
@@ -524,12 +776,25 @@ class SkillEngine:
             skill_window = secret_window.to_view(player_id)
             if secret_window.phase == "SKILL_EXCHANGE":
                 skill_window["choice_count"] = self.exchange_context["count"]
-                skill_window["allowed_cards"] = [
-                    card_to_dict(card)
-                    for card in self.exchange_context["choices"].get(player_id, ())
-                ]
+                choices = self.exchange_context["choices"].get(player_id, ())
+                if self.flash_active(player_id):
+                    skill_window["allowed_cards"] = list(
+                        {
+                            "token": item["token"],
+                            "hidden": True,
+                        }
+                        for item in self.flash_options(player_id, choices)
+                    )
+                else:
+                    skill_window["allowed_cards"] = [card_to_dict(card) for card in choices]
                 my_choice = secret_window.submissions.get(player_id)
-                skill_window["my_choice"] = [card_to_dict(card) for card in (my_choice or ())]
+                if self.flash_active(player_id):
+                    skill_window["my_choice"] = [
+                        {"token": self.flash_token_for_card(player_id, card), "hidden": True}
+                        for card in (my_choice or ())
+                    ]
+                else:
+                    skill_window["my_choice"] = [card_to_dict(card) for card in (my_choice or ())]
         return {
             "skills_enabled": True,
             "skill_hand": self.inventory(player_id).to_view(),
@@ -570,6 +835,17 @@ class SkillEngine:
                 if effect.owner_player_id == player_id
                 and effect.resolution_status == "pending"
             ],
+            "public_hand_exposures": [
+                {
+                    "effect_id": exposure["effect_id"],
+                    "player_id": exposure["player_id"],
+                    "round_number": exposure["round_number"],
+                    "trick_number": exposure["trick_number"],
+                    "card": card_to_dict(exposure["card"]),
+                }
+                for exposure in self.public_hand_exposures.values()
+            ],
+            "hand_display_shuffled": self.is_hand_randomized(player_id),
         }
 
     def _check_player(self, player_id):

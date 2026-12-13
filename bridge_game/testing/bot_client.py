@@ -26,6 +26,7 @@ class BotRunResult:
     skill_resolutions: list = field(default_factory=list)
     skill_failures: list = field(default_factory=list)
     skill_cancellations: list = field(default_factory=list)
+    skill_rejections: list = field(default_factory=list)
 
 
 class BotClient:
@@ -51,6 +52,7 @@ class BotClient:
         self._last_submitted_window = None
         self._pending_request_id = None
         self._pending_action = None
+        self._submitted_actions = {}
         self._awaiting_refresh = False
         self._not_before = 0.0
         self._stop = False
@@ -114,8 +116,23 @@ class BotClient:
                 self.result.completed = True
         elif message_type == MessageType.ACTION_RESULT:
             if payload.get("request_id") == self._pending_request_id:
+                submitted = self._submitted_actions.pop(self._pending_request_id, None)
                 self._pending_request_id = None
                 if not payload.get("accepted"):
+                    rejection = dict(payload)
+                    rejection["action_type"] = submitted.action_type if submitted is not None else None
+                    if submitted is not None and submitted.action_type == "USE_SKILL" and self.latest_view is not None:
+                        instance_id = submitted.parameters.get("instance_id")
+                        item = next(
+                            (
+                                card for card in self.latest_view.get("skill_hand", ())
+                                if card.get("instance_id") == instance_id
+                            ),
+                            None,
+                        )
+                        if item is not None:
+                            rejection["skill_number"] = item.get("skill_number")
+                    self.result.skill_rejections.append(rejection)
                     # The server may reject a stale request without advancing
                     # the action window.  Clear the marker so the next
                     # authoritative view can be acted on again.
@@ -129,6 +146,8 @@ class BotClient:
             elif event_type == "SKILL_TRAP_DEPLOYED":
                 self.result.skill_activations.append(dict(event_payload))
             elif event_type == "SKILL_EFFECT_RESOLVED":
+                self.result.skill_resolutions.append(dict(event_payload))
+            elif event_type == "SKILL_DISC_RESOLVED":
                 self.result.skill_resolutions.append(dict(event_payload))
             elif event_type == "SKILL_EFFECT_ENDED":
                 self.result.skill_failures.append(dict(event_payload))
@@ -182,4 +201,5 @@ class BotClient:
             return
         action = self._pending_action
         self._pending_action = None
+        self._submitted_actions[action.request_id] = action
         self.client.send_action(action)

@@ -52,7 +52,7 @@ class BotPolicy:
                 include_state_revision=False,
             )
         if (
-            skill_window.get("phase") in {"POST_BIDDING", "BEFORE_PLAY"}
+            skill_window.get("phase") in {"PRE_BIDDING", "BEFORE_BID", "POST_BIDDING", "BEFORE_PLAY"}
             and skill_window.get("player_id") == view.get("player_id")
             and "USE_SKILL" in view.get("skill_actions", ())
         ):
@@ -61,7 +61,16 @@ class BotPolicy:
             if owned:
                 chosen = self.random.choice(owned)
                 parameters = {}
-                if chosen.get("skill_number") == 2:
+                number = chosen.get("skill_number")
+                if number == 1:
+                    if skill_window.get("phase") != "BEFORE_BID":
+                        return self._request(
+                            ActionType.SKIP_SKILL,
+                            {"window_id": view.get("action_window")},
+                            view,
+                            include_state_revision=False,
+                        )
+                elif number in {2, 3}:
                     targets = skill_window.get("allowed_targets", ())
                     if targets:
                         parameters["target_player_id"] = self.random.choice(targets)["player_id"]
@@ -72,10 +81,84 @@ class BotPolicy:
                             view,
                             include_state_revision=False,
                         )
-                elif chosen.get("skill_number") == 5:
+                elif number == 5:
                     counts = skill_window.get("allowed_counts", (1,))
                     parameters["count"] = self.random.choice(tuple(counts))
-                elif chosen.get("skill_number") == 20:
+                elif number == 4:
+                    if skill_window.get("phase") != "BEFORE_PLAY":
+                        return self._request(ActionType.SKIP_SKILL, {"window_id": view.get("action_window")}, view, include_state_revision=False)
+                elif number in {6, 9}:
+                    targets = skill_window.get(f"allowed_targets_{number:02d}", ())
+                    if not targets:
+                        return self._request(
+                            ActionType.SKIP_SKILL,
+                            {"window_id": view.get("action_window")},
+                            view,
+                            include_state_revision=False,
+                        )
+                    parameters["target_player_id"] = self.random.choice(targets)["player_id"]
+                elif number == 8:
+                    if skill_window.get("phase") != "BEFORE_PLAY":
+                        return self._request(ActionType.SKIP_SKILL, {"window_id": view.get("action_window")}, view, include_state_revision=False)
+                elif number == 10:
+                    targets = skill_window.get("allowed_targets_10", ())
+                    if not targets:
+                        return self._request(ActionType.SKIP_SKILL, {"window_id": view.get("action_window")}, view, include_state_revision=False)
+                    parameters["target_player_id"] = self.random.choice(targets)["player_id"]
+                elif number == 11:
+                    cards = view.get("own_hand", ())
+                    if not cards:
+                        return self._request(ActionType.SKIP_SKILL, {"window_id": view.get("action_window")}, view, include_state_revision=False)
+                    parameters["card"] = self.random.choice(tuple(cards))
+                elif number == 14:
+                    trumps = skill_window.get("allowed_trumps", self.STRAINS)
+                    parameters["trump"] = self.random.choice(tuple(trumps))
+                elif number == 18:
+                    parameters["level"] = 1
+                    parameters["strain"] = "clubs"
+                elif number in {15, 23, 24}:
+                    pass
+                elif number in {12, 25}:
+                    targets = skill_window.get(
+                        f"allowed_targets_{number:02d}",
+                        skill_window.get("allowed_targets", ()),
+                    )
+                    if not targets:
+                        return self._request(
+                            ActionType.SKIP_SKILL,
+                            {"window_id": view["action_window"]},
+                            view,
+                            include_state_revision=False,
+                        )
+                    parameters["target_player_id"] = self.random.choice(targets)["player_id"]
+                elif number == 22:
+                    targets = skill_window.get("allowed_targets_22", ())
+                    # Flash deliberately removes suit/rank from own_hand and
+                    # leaves only opaque selection tokens.  A prediction is
+                    # an ordinary card value, not a selection token; use a
+                    # fixed legal card when the private hand is masked.
+                    cards = [
+                        {"suit": item.get("suit"), "rank": item.get("rank")}
+                        for item in view.get("own_hand", ())
+                        if item.get("suit") is not None and item.get("rank") is not None
+                    ]
+                    if not targets or not cards:
+                        if not targets:
+                            return self._request(
+                                ActionType.SKIP_SKILL,
+                                {"window_id": view["action_window"]},
+                                view,
+                                include_state_revision=False,
+                            )
+                        cards = [{"suit": "Clubs", "rank": 14}]
+                    parameters["target_player_id"] = self.random.choice(targets)["player_id"]
+                    parameters["card"] = self.random.choice(tuple(cards))
+                elif number == 19:
+                    pass
+                elif number == 21:
+                    suits = skill_window.get("allowed_suits", self.STRAINS[:4])
+                    parameters["suit"] = self.random.choice(tuple(suits))
+                elif number == 20:
                     targets = skill_window.get("allowed_targets_20", ())
                     if not targets:
                         return self._request(

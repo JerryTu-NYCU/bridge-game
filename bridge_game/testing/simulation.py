@@ -11,6 +11,12 @@ from bridge_game.network.server import GameServer
 from bridge_game.testing.bot_client import BotClient
 
 
+IMPLEMENTED_SKILL_NUMBERS = tuple(range(1, 26))
+IMPLEMENTED_SKILL_NUMBERS = tuple(
+    number for number in IMPLEMENTED_SKILL_NUMBERS if number not in {0}
+)
+
+
 @dataclass
 class SimulationGameResult:
     game_number: int
@@ -39,12 +45,15 @@ def _collect_skill_stats(results):
         "resolved": 0,
         "natural_failed": 0,
         "disc_cancelled": 0,
+        "disc_cancellations": 0,
+        "rejected": 0,
     })
     seen = {
         "used": set(),
         "resolved": set(),
         "natural_failed": set(),
         "disc_cancelled": set(),
+        "rejected": set(),
     }
 
     for result in results:
@@ -78,7 +87,15 @@ def _collect_skill_stats(results):
             if target_number is not None:
                 stats[target_number]["disc_cancelled"] += 1
             disc_number = event.get("disc_skill_number", 17)
-            stats[int(disc_number)]["disc_cancelled"] += 1
+            stats[int(disc_number)]["disc_cancellations"] += 1
+        for event in result.skill_rejections:
+            number = _skill_number(event)
+            key = (result.name, event.get("request_id"))
+            if number is not None and key not in seen["rejected"]:
+                seen["rejected"].add(key)
+                stats[number]["rejected"] += 1
+    for number in IMPLEMENTED_SKILL_NUMBERS:
+        stats[number]
     return {number: dict(values) for number, values in stats.items()}
 
 
@@ -160,7 +177,7 @@ def run_bot_game(
             final_results_match=bool(final_results)
             and len(final_results) == 4
             and all(result == final_results[0] for result in final_results),
-            skill_stats=_collect_skill_stats(results),
+            skill_stats=_collect_skill_stats(results) if skills_enabled else {},
         )
     finally:
         server.stop()
@@ -241,7 +258,8 @@ def _print_game_report(report):
     if report.skill_stats:
         print("  skills: " + "; ".join(
             f"#{number:02d} used={values['used']} resolved={values['resolved']} "
-            f"natural_failed={values['natural_failed']} disc_cancelled={values['disc_cancelled']}"
+            f"natural_failed={values['natural_failed']} disc_cancelled={values['disc_cancelled']} "
+            f"disc_cancellations={values['disc_cancellations']} rejected={values['rejected']}"
             for number, values in sorted(report.skill_stats.items())
         ))
 
@@ -266,7 +284,7 @@ def build_argument_parser():
     parser.add_argument(
         "--skills",
         action="store_true",
-        help="Enable the Phase 6A/6B implemented skill effects",
+        help="Enable the Phase 6A/6B/7A-1/7A-2/7B-1 implemented skill effects",
     )
     return parser
 
@@ -327,8 +345,10 @@ def main(argv=None):
             f"#{number:02d} used={sum(report.skill_stats.get(number, {}).get('used', 0) for report in reports)} "
             f"resolved={sum(report.skill_stats.get(number, {}).get('resolved', 0) for report in reports)} "
             f"natural_failed={sum(report.skill_stats.get(number, {}).get('natural_failed', 0) for report in reports)} "
-            f"disc_cancelled={sum(report.skill_stats.get(number, {}).get('disc_cancelled', 0) for report in reports)}"
-            for number in all_numbers
+            f"disc_cancelled={sum(report.skill_stats.get(number, {}).get('disc_cancelled', 0) for report in reports)} "
+            f"disc_cancellations={sum(report.skill_stats.get(number, {}).get('disc_cancellations', 0) for report in reports)} "
+            f"rejected={sum(report.skill_stats.get(number, {}).get('rejected', 0) for report in reports)}"
+            for number in sorted(set(all_numbers) | set(IMPLEMENTED_SKILL_NUMBERS))
         ))
     return 0 if failed == 0 else 1
 

@@ -9,6 +9,7 @@ from bridge_game.testing.scenarios import run_scenario
         ("scenario_17_05", {5, 17}),
         ("scenario_20", {20}),
         ("scenario_16_final", {16}),
+        ("scenario_17_20", {17, 20}),
     ),
 )
 def test_phase6b_scenarios_complete_over_real_tcp(scenario_name, skill_numbers):

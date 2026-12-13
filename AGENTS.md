@@ -9,7 +9,7 @@ features are separate phases and must not be implemented prematurely.
 
 ## Current Development Phase
 
-Phase 0, Phase 1A, Phase 1B, Phase 1C, Phase 2, Phase 3, Phase 4A, Phase 4B, Phase 4C, Phase 5, Phase 5.1, Phase 5.2, Phase 5.3, Phase 6A, and Phase 6B are implemented. Phase 7A is paused:
+Phase 0, Phase 1A, Phase 1B, Phase 1C, Phase 2, Phase 3, Phase 4A, Phase 4B, Phase 4C, Phase 5, Phase 5.1, Phase 5.2, Phase 5.3, Phase 6A, Phase 6B, Phase 7A-1, Phase 7A-2, Phase 7B-1, Phase 7B-2, and Phase 7C are implemented. Phase 8 has not started:
 
 - Phase 0: repository baseline, requirements/runtime check, and documentation.
 - Phase 1A: deal reset, 52-card integrity checks, injectable randomness, and
@@ -60,11 +60,34 @@ Phase 0, Phase 1A, Phase 1B, Phase 1C, Phase 2, Phase 3, Phase 4A, Phase 4B, Pha
   DISC uses the common EffectResolver cancellation hook; 20 uses the existing
   REPLAY_CARD ActionType; 16 uses the trusted atomic seat/team swap API.
   Added privacy, replay, dynamic-seat, final-round, and TCP scenario coverage.
+- Phase 7A-1: implemented skills 01, 03, 08, 10, and 11. Added the formal
+  BEFORE_BID window, shared minimum/maximum forced-card resolution, fixed
+  Player-ID history permissions, additive score modifiers, physical-card
+  transfers, private ordinary-card location queries, Bot support, trusted
+  scenarios, and TCP integration coverage.
+- Phase 7A-2: implemented skills 04, 06, and 09. Added server-owned ordinary
+  hand redeal, time-limited public hand exposure, persistent per-player hand
+  display order, Bot/Terminal support, and trusted TCP scenarios.
+- Phase 7B-1: implemented skills 14, 19, and 21. Added separate contract and
+  actual-trick trump state, delayed fixed-Player-ID leadership transfer,
+  server-enforced next-lead suit restrictions, delayed DISC resolution,
+  PlayerView/Terminal/Bot support, and unit/combination/TCP scenario coverage.
+- Phase 7B-2: implemented skills 15 Flash, 18 預言家, 23 偶偶偶, and 24
+  奇奇奇. Added the real PRE_BIDDING activation window, final-trick parity
+  resolution, four-source Decimal score multipliers, server-side Flash opaque
+  card-position tokens, token-aware PLAY/REPLAY/05 actions, and TCP privacy
+  scenario coverage.
+- Phase 7C: implemented skills 12 誅伏賜死, 22 傑傑傑, and 25 乾坤大挪移.
+  Added the shared per-trick winner-eligibility set, final-card prediction
+  resolution after REPLAY_CARD, special duel comparison, activation-sequence
+  seat-only swaps, POST_ROUND seat handling, PlayerView eligibility state,
+  Bot support, trusted scenarios, and TCP coverage. All 25 skill definitions
+  now have production handlers; Phase 8 GUI work has not started.
 
 Current boundaries:
 
-- Only Phase 6A skills 02, 05, 07, 13 and Phase 6B skills 16, 17, 20 have
-  production handlers. The other 18 skill definitions remain unavailable.
+- Production handlers now exist for all 25 skill definitions: 01 through 25,
+  with the physical-card count remaining 27 because skill 13 has three cards.
 - Phase 3 supplies a localhost socket server/client and protocol; Phase 4A
   also supports explicitly requested `0.0.0.0` LAN binding. This remains a
   prototype and has not been tested across separate computers.
@@ -74,13 +97,16 @@ Current boundaries:
   configuration is changed by the project.
 - Bots are development/test tools only; they are not formal AI opponents and
   never take over a disconnected player.
-- No Phase 7A skill handler, full conflict resolver, or general skill event
-  priority system is enabled yet. Dynamic seat/team functions remain trusted
+- Phase 7B-2 uses only the centralized delayed-effect ordering needed by the
+  implemented effects; it is not a general conflict resolver. Flash opaque
+  tokens are per-player and per-current-hand, and are never a second card
+  ledger. Phase 7B-1 uses only the centralized delayed-effect ordering needed by 14,
+  19, and 21; it is not a general conflict resolver. Dynamic seat/team functions remain trusted
   internal operations; clients cannot invoke them as ordinary actions.
 - Phase 5 is opt-in through `skills_enabled` or the `--skills` development
   switch. The default game remains the original no-skill game.
-- Phase 6B must not begin Phase 7A work. Skills 03, 25, Flash and all other
-  later effects remain unavailable.
+- Phase 7C does not begin GUI work. The default no-skill game remains
+  unchanged, and trusted scenario setup is not exposed as a remote action.
 - External three-Bot play attached to a human has no automatic whole-game
   deadline by default. Finite deadlines remain available for four-Bot stress
   tests. A rejected Action must be followed by an authorized PlayerView
@@ -156,9 +182,13 @@ API and per-player View; cross-computer LAN validation remains deferred.
     (implemented).
 14. Phase 6A: representative cards 13, 07, 05, and 02 (implemented).
 15. Phase 6B: cards 17, 20, and 16 (implemented).
-16. Phase 7A: remaining cards and conflict tests (paused).
-17. Phase 8: formal GUI.
-18. Phase 9: packaging, cross-computer LAN playtest, balancing, and polish.
+16. Phase 7A-1: cards 01, 03, 08, 10, and 11 (implemented).
+17. Phase 7A-2: cards 04, 06, and 09 (implemented).
+18. Phase 7B-1: cards 14, 19, and 21 (implemented).
+19. Phase 7B-2: cards 15, 18, 23, and 24 (implemented).
+20. Phase 7C: cards 12, 22, and 25 (implemented; 25/25 skill handlers).
+21. Phase 8: formal GUI (not started).
+22. Phase 9: packaging, cross-computer LAN playtest, balancing, and polish.
 
 Do not implement later phases prematurely. V4.1 rules marked as pending
 confirmation must remain pending; do not silently turn recommendations into
