@@ -247,20 +247,40 @@ class NetworkClient:
             return
         phase = view.get("current_phase")
         is_selection = phase == "skill_selection"
+        skill_window = view.get("skill_window") or {}
+        is_exchange = skill_window.get("phase") == "SKILL_EXCHANGE"
+        is_activation = skill_window.get("phase") in {"POST_BIDDING", "BEFORE_PLAY"}
         if is_selection:
             window = view.get("skill_window") or {}
             if "SELECT_SKILL" not in view.get("skill_actions", ()):
                 return
             if window.get("submitted_by_me"):
                 return
+        elif is_exchange:
+            if "SUBMIT_SECRET_CHOICE" not in view.get("skill_actions", ()):
+                return
+            if skill_window.get("submitted"):
+                return
+        elif is_activation:
+            if skill_window.get("player_id") != self.player_id:
+                return
+            if not set(view.get("skill_actions", ())) & {"USE_SKILL", "SKIP_SKILL"}:
+                return
         elif view.get("current_player_id") != self.player_id:
             return
-        if phase not in {"bidding", "player_turn", "skill_selection", "skill_activation"}:
+        if phase not in {
+            "bidding",
+            "player_turn",
+            "skill_selection",
+            "skill_activation",
+            "post_bidding",
+            "before_play",
+        } and not (is_exchange or is_activation):
             return
         window = view.get("action_window")
         if not window:
             return
-        prompt_key = f"{window}:{self.player_id}" if is_selection else window
+        prompt_key = f"{window}:{self.player_id}" if (is_selection or is_exchange) else window
         if prompt_key == self._prompt_window:
             return
         self._prompt_window = prompt_key
@@ -277,7 +297,7 @@ class NetworkClient:
         try:
             if view["current_phase"] == "skill_selection":
                 candidates = view.get("skill_candidates", [])
-                index = int(input("請選擇功能牌編號：").strip()) - 1
+                index = int(self._read_input("請選擇功能牌編號：", view)) - 1
                 if not 0 <= index < len(candidates):
                     raise ValueError("skill card number is out of range")
                 action = ActionRequest(
@@ -290,8 +310,71 @@ class NetworkClient:
                     expected_action_window=view["action_window"],
                     expected_state_revision=view.get("state_revision"),
                 )
+            elif (view.get("skill_window") or {}).get("phase") == "SKILL_EXCHANGE":
+                options = (view.get("skill_window") or {}).get("allowed_cards", ())
+                count = (view.get("skill_window") or {}).get("choice_count", len(options))
+                raw = self._read_input(
+                    f"請選擇要交換的 {count} 張手牌編號（逗號分隔）：", view
+                )
+                indexes = [int(item.strip()) - 1 for item in raw.split(",") if item.strip()]
+                if len(indexes) != count or any(not 0 <= index < len(view.get("own_hand", ())) for index in indexes):
+                    raise ValueError("交換牌數量或編號不合法")
+                cards = [view["own_hand"][index] for index in indexes]
+                if any(cards[index] not in options for index in range(len(cards))):
+                    raise ValueError("只能選擇目前尚未出手且可交換的手牌")
+                action = ActionRequest(
+                    request_id=request_id,
+                    action_type=ActionType.SUBMIT_SECRET_CHOICE,
+                    parameters={
+                        "window_id": view["action_window"],
+                        "cards": cards,
+                    },
+                    expected_action_window=view["action_window"],
+                )
+            elif (view.get("skill_window") or {}).get("phase") in {"POST_BIDDING", "BEFORE_PLAY"}:
+                skill_window = view.get("skill_window") or {}
+                owned = [
+                    item for item in view.get("skill_hand", ())
+                    if item.get("instance_id") in skill_window.get("allowed_skill_ids", ())
+                ]
+                raw = self._read_input("請輸入功能牌編號或 Skip：", view)
+                if raw.lower() in {"skip", "s", ""}:
+                    action = ActionRequest(
+                        request_id=request_id,
+                        action_type=ActionType.SKIP_SKILL,
+                        parameters={"window_id": view["action_window"]},
+                        expected_action_window=view["action_window"],
+                    )
+                else:
+                    parts = raw.split()
+                    number = int(parts[0])
+                    selected = next(
+                        (item for item in owned if item.get("skill_number") == number),
+                        None,
+                    )
+                    if selected is None:
+                        raise ValueError("功能牌目前不可在此窗口使用")
+                    parameters = {}
+                    if number == 2:
+                        if len(parts) != 2:
+                            raise ValueError("02 需要輸入目標 Player ID")
+                        parameters["target_player_id"] = parts[1]
+                    elif number == 5:
+                        if len(parts) != 2:
+                            raise ValueError("05 需要輸入交換張數 1、2 或 3")
+                        parameters["count"] = int(parts[1])
+                    action = ActionRequest(
+                        request_id=request_id,
+                        action_type=ActionType.USE_SKILL,
+                        parameters={
+                            "window_id": view["action_window"],
+                            "instance_id": selected["instance_id"],
+                            "skill_parameters": parameters,
+                        },
+                        expected_action_window=view["action_window"],
+                    )
             elif view["current_phase"] == "bidding":
-                raw = input("請輸入叫牌（例如 1 clubs）或 Pass：").strip()
+                raw = self._read_input("請輸入叫牌（例如 1 clubs）或 Pass：", view)
                 if raw.lower() in {"pass", "p", ""}:
                     action = ActionRequest(
                         request_id=request_id,
@@ -307,7 +390,7 @@ class NetworkClient:
                         expected_action_window=view["action_window"],
                     )
             elif view["current_phase"] == "skill_activation":
-                raw = input("請輸入功能牌編號或 Skip：").strip()
+                raw = self._read_input("請輸入功能牌編號或 Skip：", view)
                 if raw.lower() in {"skip", "s", ""}:
                     action = ActionRequest(
                         request_id=request_id,
@@ -335,7 +418,7 @@ class NetworkClient:
                     )
             else:
                 hand = view.get("own_hand", [])
-                index = int(input("請輸入手牌編號：").strip()) - 1
+                index = int(self._read_input("請輸入手牌編號：", view)) - 1
                 if not 0 <= index < len(hand):
                     raise ValueError("card number is out of range")
                 card = hand[index]
@@ -354,6 +437,14 @@ class NetworkClient:
             self._input_active -= 1
             if self.latest_view is not None:
                 self._print_view(self.latest_view)
+
+    def _read_input(self, prompt, view):
+        """Read an input value, handling the local 07 history shortcut."""
+        while True:
+            raw = input(prompt).strip()
+            if raw.lower() not in {"history", "h"}:
+                return raw
+            print(self.renderer.render_private_history(view))
 
     @staticmethod
     def _friendly_error(payload):

@@ -31,6 +31,7 @@ class SkillDefinition:
     expiry_rule: str
     effect_handler: str | None = None
     implemented: bool = False
+    effect_summary: str = "效果尚未開放"
 
     def __post_init__(self):
         if not isinstance(self.skill_id, str) or not self.skill_id:
@@ -68,4 +69,5 @@ class SkillDefinition:
             "expiry_rule": self.expiry_rule,
             "effect_handler": self.effect_handler,
             "implemented": self.implemented,
+            "effect_summary": self.effect_summary,
         }

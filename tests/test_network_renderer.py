@@ -147,6 +147,7 @@ def test_renderer_uses_relative_positions_and_shows_completed_trick_result():
 def test_renderer_formats_private_skill_candidates_without_raw_dicts():
     view = make_view()
     view.update({
+        "personal_round_multiplier": "1.25",
         "skills_enabled": True,
         "skill_candidates": [
             {
@@ -204,17 +205,45 @@ def test_renderer_shows_bidding_history_and_keeps_table_regions_aligned():
 def test_renderer_shows_held_skill_cards_and_public_effects_without_private_leak():
     view = make_view()
     view.update({
+        "personal_round_multiplier": "1.25",
         "skills_enabled": True,
         "skill_hand": [
             {"skill_number": 15, "name": "Flash", "strength": 1},
             {"skill_number": 17, "name": "光碟 DISC", "strength": 3},
         ],
-        "public_skill_effects": [{"effect_id": "public-1"}],
+        "public_skill_effects": [{
+            "effect_id": "public-1",
+            "skill_number": 13,
+            "name": "我想不到其他功能牌了",
+            "effect_summary": "本輪個人所得分數乘以 1.25",
+        }],
         "skill_candidates": [],
     })
     rendered = NetworkTableRenderer().render(view)
 
     assert "#15 Flash  強度 1" in rendered
     assert "#17 光碟 DISC  強度 3" in rendered
-    assert "公開效果：1 項（效果尚未開放）" in rendered
+    assert "公開效果：" in rendered
+    assert "#13 我想不到其他功能牌了｜本輪個人所得分數乘以 1.25" in rendered
     assert "public-1" not in rendered
+    assert "你的本輪倍率：1.25" in rendered
+
+
+def test_renderer_formats_private_history_from_authorized_view_only():
+    view = make_view()
+    view["private_trick_history"] = [
+        {
+            "trick_number": 1,
+            "plays": [
+                {"player_id": "P1", "card": {"suit": "Clubs", "rank": 14}},
+                {"player_id": "P2", "card": {"suit": "Clubs", "rank": 13}},
+            ],
+            "winner_id": "P1",
+        }
+    ]
+    rendered = NetworkTableRenderer.render_private_history(view)
+
+    assert "本輪私人牌海" in rendered
+    assert "Alice:A♣" in rendered
+    assert "Bob:K♣" in rendered
+    assert "P3" not in rendered

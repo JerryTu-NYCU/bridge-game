@@ -35,6 +35,63 @@ class BotPolicy:
                 view,
                 include_state_revision=True,
             )
+        skill_window = view.get("skill_window") or {}
+        if (
+            skill_window.get("phase") == "SKILL_EXCHANGE"
+            and "SUBMIT_SECRET_CHOICE" in view.get("skill_actions", ())
+        ):
+            allowed_cards = skill_window.get("allowed_cards", ())
+            count = skill_window.get("choice_count", 0)
+            if len(allowed_cards) < count:
+                return None
+            selected = list(allowed_cards[:count])
+            return self._request(
+                ActionType.SUBMIT_SECRET_CHOICE,
+                {"window_id": view.get("action_window"), "cards": selected},
+                view,
+                include_state_revision=False,
+            )
+        if (
+            skill_window.get("phase") in {"POST_BIDDING", "BEFORE_PLAY"}
+            and skill_window.get("player_id") == view.get("player_id")
+            and "USE_SKILL" in view.get("skill_actions", ())
+        ):
+            allowed = set(skill_window.get("allowed_skill_ids", ()))
+            owned = [item for item in view.get("skill_hand", ()) if item.get("instance_id") in allowed]
+            if owned:
+                chosen = self.random.choice(owned)
+                parameters = {}
+                if chosen.get("skill_number") == 2:
+                    targets = skill_window.get("allowed_targets", ())
+                    if targets:
+                        parameters["target_player_id"] = self.random.choice(targets)["player_id"]
+                    else:
+                        return self._request(
+                            ActionType.SKIP_SKILL,
+                            {"window_id": view.get("action_window")},
+                            view,
+                            include_state_revision=False,
+                        )
+                elif chosen.get("skill_number") == 5:
+                    counts = skill_window.get("allowed_counts", (1,))
+                    parameters["count"] = self.random.choice(tuple(counts))
+                return self._request(
+                    ActionType.USE_SKILL,
+                    {
+                        "window_id": view.get("action_window"),
+                        "instance_id": chosen.get("instance_id"),
+                        "skill_parameters": parameters,
+                    },
+                    view,
+                    include_state_revision=False,
+                )
+            if "SKIP_SKILL" in view.get("skill_actions", ()):
+                return self._request(
+                    ActionType.SKIP_SKILL,
+                    {"window_id": view.get("action_window")},
+                    view,
+                    include_state_revision=False,
+                )
         if view.get("current_player_id") != view.get("player_id"):
             return None
         window = view.get("action_window")

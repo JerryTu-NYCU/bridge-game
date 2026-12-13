@@ -53,6 +53,7 @@ class SkillInstance:
             "public_or_trap": self.definition.public_or_trap,
             "activation_phase": self.definition.activation_phase,
             "implemented": self.definition.implemented,
+            "effect_summary": self.definition.effect_summary,
         }
 
     def private_dict(self):
@@ -61,5 +62,6 @@ class SkillInstance:
         data["parameter_schema"] = dict(self.definition.parameter_schema)
         data["trigger_condition"] = self.definition.trigger_condition
         data["expiry_rule"] = self.definition.expiry_rule
+        data["effect_summary"] = self.definition.effect_summary
         data["location"] = self.location.value
         return data

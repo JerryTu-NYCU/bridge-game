@@ -33,6 +33,13 @@ _CARD_DATA = (
     (25, "乾坤大挪移", 4, "trap", SkillPhase.BEFORE_PLAY, "other_player", {}, "next trick start", "round cleanup"),
 )
 
+_IMPLEMENTED_EFFECT_SUMMARIES = {
+    2: "目標有首引花色時強制打出最大牌，否則嘗試最大王牌",
+    5: "四人秘密選牌後，依真實座位順時鐘交換",
+    7: "取得本輪完整已完成牌海的私人查看權",
+    13: "本輪個人所得分數乘以 1.25",
+}
+
 
 class SkillRegistry:
     def __init__(self, definitions=()):
@@ -86,6 +93,7 @@ def build_default_registry():
             expiry_rule=expiry,
             effect_handler=None,
             implemented=False,
+            effect_summary=_IMPLEMENTED_EFFECT_SUMMARIES.get(number, "效果尚未開放"),
         )
         for number, name, strength, visibility, phase, target, parameters, trigger, expiry
         in _CARD_DATA

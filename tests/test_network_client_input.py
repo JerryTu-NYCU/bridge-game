@@ -99,3 +99,27 @@ def test_prompt_window_prevents_duplicate_action_threads(monkeypatch):
     client._maybe_prompt(play_view())
 
     assert started == []
+
+
+def test_history_shortcut_prints_authorized_history_without_submitting(monkeypatch, capsys):
+    client = NetworkClient(name="P1")
+    view = play_view()
+    view["private_trick_history"] = [
+        {
+            "trick_number": 1,
+            "plays": [
+                {"player_id": "P1", "card": {"suit": "Clubs", "rank": 14}},
+            ],
+            "winner_id": "P1",
+        }
+    ]
+    actions = []
+    client.send_action = actions.append
+    values = iter(["history", "1"])
+    monkeypatch.setattr("builtins.input", lambda _prompt: next(values))
+
+    client._prompt_for_view(view)
+
+    assert len(actions) == 1
+    assert actions[0].action_type == ActionType.PLAY_CARD
+    assert "本輪私人牌海" in capsys.readouterr().out

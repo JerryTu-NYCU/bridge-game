@@ -9,7 +9,7 @@ features are separate phases and must not be implemented prematurely.
 
 ## Current Development Phase
 
-Phase 0, Phase 1A, Phase 1B, Phase 1C, Phase 2, Phase 3, Phase 4A, Phase 4B, Phase 4C, Phase 5, Phase 5.1, and Phase 5.2 are implemented. Phase 5.2 is the current Terminal UI stabilization phase; Phase 6 is paused until it is explicitly resumed:
+Phase 0, Phase 1A, Phase 1B, Phase 1C, Phase 2, Phase 3, Phase 4A, Phase 4B, Phase 4C, Phase 5, Phase 5.1, Phase 5.2, Phase 5.3, and Phase 6A are implemented. Phase 6B is paused until it is explicitly resumed:
 
 - Phase 0: repository baseline, requirements/runtime check, and documentation.
 - Phase 1A: deal reset, 52-card integrity checks, injectable randomness, and
@@ -49,12 +49,18 @@ Phase 0, Phase 1A, Phase 1B, Phase 1C, Phase 2, Phase 3, Phase 4A, Phase 4B, Pha
   relative player perspective, fixed refresh, completed-trick visibility,
   recent events, formatted skill selection, and TCP wait/synchronization
   stabilization. No individual skill effects.
-  Do not implement individual skill effects in this phase.
+- Phase 5.3: removed the inappropriate whole-game deadline from human-plus-
+  three-Bot play, added rejection resynchronization, slow-human coverage, and
+  connection diagnostics.
+- Phase 6A: implemented only skills 02, 05, 07, and 13 through the existing
+  Action API, ActivationWindow, SecretChoiceWindow, EffectResolver,
+  PlayerView, SkillPool, and Network Terminal. Added trusted local TCP
+  scenarios. No Phase 6B skill is implemented.
 
 Current boundaries:
 
-- No individual skill-card effect is implemented. Phase 5 supplies the shared
-  lifecycle and trusted test-handler extension points only.
+- Only Phase 6A skills 02, 05, 07, and 13 have production handlers. The other
+  21 skill definitions remain unavailable; Phase 6B is not started.
 - Phase 3 supplies a localhost socket server/client and protocol; Phase 4A
   also supports explicitly requested `0.0.0.0` LAN binding. This remains a
   prototype and has not been tested across separate computers.
@@ -70,8 +76,8 @@ Current boundaries:
   cannot invoke them as ordinary actions.
 - Phase 5 is opt-in through `skills_enabled` or the `--skills` development
   switch. The default game remains the original no-skill game.
-- Phase 5.1/5.2 must not begin Phase 6 work. Individual skill effects remain
-  unavailable at 0/25 until Phase 6 is explicitly resumed.
+- Phase 6A must not begin Phase 6B work. Skills 03, 16, 17, 20 and all other
+  later effects remain unavailable.
 - External three-Bot play attached to a human has no automatic whole-game
   deadline by default. Finite deadlines remain available for four-Bot stress
   tests. A rejected Action must be followed by an authorized PlayerView
@@ -142,12 +148,14 @@ API and per-player View; cross-computer LAN validation remains deferred.
 10. Phase 5: Skill Engine, skill lifecycle, and event system (framework
     implemented; individual effects remain unavailable).
 11. Phase 5.1: cleanup and stabilization (implemented; no individual effects).
-12. Phase 5.2: Terminal UI restoration, TCP wait/synchronization
-    stabilization, and diagnostics (current; no individual effects).
-13. Phase 6: representative cards 13, 07, 05, 02, 17, 20, 16 (paused).
-14. Phase 7: remaining cards and conflict tests.
-15. Phase 8: formal GUI.
-16. Phase 9: packaging, cross-computer LAN playtest, balancing, and polish.
+12. Phase 5.2: Terminal UI restoration and fixed refresh (implemented).
+13. Phase 5.3: TCP wait/synchronization stabilization and diagnostics
+    (implemented).
+14. Phase 6A: representative cards 13, 07, 05, and 02 (implemented).
+15. Phase 6B: cards 17, 20, and 16 (paused).
+16. Phase 7: remaining cards and conflict tests.
+17. Phase 8: formal GUI.
+18. Phase 9: packaging, cross-computer LAN playtest, balancing, and polish.
 
 Do not implement later phases prematurely. V4.1 rules marked as pending
 confirmation must remain pending; do not silently turn recommendations into

@@ -9,6 +9,7 @@ from bridge_game.skills.effects import (
 from bridge_game.skills.inventory import SkillInventory
 from bridge_game.skills.pool import SkillPool
 from bridge_game.skills.windows import SkillWindowError, SkillWindowManager
+from bridge_game.game.serialization import card_to_dict
 
 
 class SkillEngine:
@@ -32,6 +33,8 @@ class SkillEngine:
         self.public_events = []
         self.private_events = {player_id: [] for player_id in self.player_ids}
         self.selected_instance_ids = {}
+        self.history_permissions = set()
+        self.exchange_context = None
 
     @property
     def action_window(self):
@@ -60,6 +63,10 @@ class SkillEngine:
     def selection_complete(self):
         window = self.windows.active_secret_window
         return window is None and self.selection_window_id is not None
+
+    @property
+    def active_secret_window(self):
+        return self.windows.active_secret_window
 
     def start_round(self, round_number):
         if not self.enabled:
@@ -160,6 +167,8 @@ class SkillEngine:
                     self.pool.return_active(effect.instance_id)
         self.effects = [effect for effect in self.effects if effect.resolution_status == "pending"]
         self.score_modifiers = []
+        self.history_permissions.clear()
+        self.exchange_context = None
         self.pool.assert_conservation()
 
     def inventory(self, player_id):
@@ -202,6 +211,73 @@ class SkillEngine:
         )
         return window
 
+    def open_exchange_window(self, effect_id, participant_ids, count, seat_order, choices):
+        if self.windows.active_secret_window is not None:
+            raise SkillWindowError("A secret choice window is already active")
+        if count not in {1, 2, 3}:
+            raise SkillWindowError("Exchange count must be 1, 2, or 3")
+        participant_ids = tuple(participant_ids)
+        choices = {player_id: tuple(cards) for player_id, cards in choices.items()}
+        window = self.windows.open_secret_choice(
+            self.round_number or 0,
+            participant_ids,
+            choices,
+            phase="SKILL_EXCHANGE",
+            window_prefix="skill-exchange",
+        )
+        self.exchange_context = {
+            "effect_id": effect_id,
+            "count": count,
+            "participant_ids": participant_ids,
+            "seat_order": tuple(seat_order),
+            "window_id": window.window_id,
+            "choices": choices,
+        }
+        self._emit_public(
+            "SKILL_EXCHANGE_OPENED",
+            {"skill_id": "skill_05", "count": count, "participant_count": len(participant_ids)},
+        )
+        return window
+
+    def submit_exchange(self, player_id, window_id, cards):
+        context = self.exchange_context
+        if context is None or window_id != context["window_id"]:
+            raise SkillWindowError("Exchange window is not current")
+        window = self.windows.secret_window(window_id)
+        selected = tuple(cards)
+        if len(selected) != context["count"]:
+            raise SkillWindowError(
+                f"Exactly {context['count']} cards must be selected"
+            )
+        window.submit_many(player_id, selected)
+        self._emit_private(
+            player_id,
+            "SKILL_EXCHANGE_SUBMITTED",
+            {"window_id": window_id, "count": len(selected)},
+        )
+        return window.complete
+
+    def exchange_submissions(self):
+        context = self.exchange_context
+        if context is None:
+            return {}
+        return dict(self.windows.secret_window(context["window_id"]).submissions)
+
+    def close_exchange(self):
+        context = self.exchange_context
+        if context is None:
+            raise SkillWindowError("No exchange is active")
+        window = self.windows.secret_window(context["window_id"])
+        window.close()
+        return dict(window.submissions)
+
+    def grant_history_access(self, player_id):
+        self._check_player(player_id)
+        self.history_permissions.add(player_id)
+
+    def has_history_access(self, player_id):
+        return player_id in self.history_permissions
+
     def skip_skill(self, player_id, window_id):
         window = self.windows.activation_window(window_id)
         if window.player_id != player_id:
@@ -241,6 +317,13 @@ class SkillEngine:
         activation_payload = {
             "activation_sequence": effect.activation_sequence,
         }
+        public_parameters = {
+            key: value
+            for key, value in (parameters or {}).items()
+            if key in {"count", "target_player_id"}
+        }
+        if public_parameters:
+            activation_payload["parameters"] = public_parameters
         if instance.definition.is_trap:
             # Deployment of a trap is private.  A successful trap effect may
             # later publish its own reveal event through the resolver.
@@ -309,8 +392,8 @@ class SkillEngine:
     def assert_conservation(self):
         return self.pool.assert_conservation()
 
-    def register_test_handler(self, skill_id, handler, *, implemented=True):
-        """Trusted injection for tests and future Phase 6 implementations."""
+    def register_handler(self, skill_id, handler, *, implemented=True):
+        """Register a trusted effect handler and mark its skill implemented."""
         definition = self.pool.registry.get(skill_id)
         if implemented and not definition.implemented:
             from dataclasses import replace
@@ -325,6 +408,10 @@ class SkillEngine:
                 if instance.skill_id == skill_id:
                     instance.definition = replacement
         self.resolver.register_test_handler(skill_id, handler)
+
+    def register_test_handler(self, skill_id, handler, *, implemented=True):
+        """Trusted injection for tests and future Phase 6 implementations."""
+        self.register_handler(skill_id, handler, implemented=implemented)
 
     def add_score_modifier(self, modifier):
         if not isinstance(modifier, ScoreModifier):
@@ -360,24 +447,54 @@ class SkillEngine:
             None,
         )
         skill_actions = []
-        if secret_window is not None and player_id in secret_window.participant_ids and player_id not in secret_window.submissions:
+        if (
+            secret_window is not None
+            and secret_window.phase == "SKILL_SELECTION"
+            and player_id in secret_window.participant_ids
+            and player_id not in secret_window.submissions
+        ):
             skill_actions.append("SELECT_SKILL")
+        if (
+            secret_window is not None
+            and secret_window.phase == "SKILL_EXCHANGE"
+            and player_id in secret_window.participant_ids
+            and player_id not in secret_window.submissions
+        ):
+            skill_actions.append("SUBMIT_SECRET_CHOICE")
         if activation is not None:
             skill_actions.extend(("USE_SKILL", "SKIP_SKILL"))
+        skill_window = None
+        if secret_window is not None:
+            skill_window = secret_window.to_view(player_id)
+            if secret_window.phase == "SKILL_EXCHANGE":
+                skill_window["choice_count"] = self.exchange_context["count"]
+                skill_window["allowed_cards"] = [
+                    card_to_dict(card)
+                    for card in self.exchange_context["choices"].get(player_id, ())
+                ]
+                my_choice = secret_window.submissions.get(player_id)
+                skill_window["my_choice"] = [card_to_dict(card) for card in (my_choice or ())]
         return {
             "skills_enabled": True,
             "skill_hand": self.inventory(player_id).to_view(),
-            "skill_candidates": [instance.private_dict() for instance in self.candidates_for(player_id)],
+            "skill_candidates": (
+                [instance.private_dict() for instance in self.candidates_for(player_id)]
+                if secret_window is None or secret_window.phase == "SKILL_SELECTION"
+                else []
+            ),
             "skill_selected_instance_id": self.selected_instance_ids.get(player_id),
             "skill_reward": self.reward_view(),
             "skill_actions": skill_actions,
-            "skill_window": (
-                secret_window.to_view(player_id)
-                if secret_window is not None
-                else activation.to_view() if activation is not None else None
+            "skill_window": skill_window if secret_window is not None else (
+                activation.to_view() if activation is not None else None
             ),
             "public_skill_effects": [
-                effect.to_dict(include_private=False)
+                {
+                    **effect.to_dict(include_private=False),
+                    "skill_number": self.pool.get(effect.instance_id).skill_number,
+                    "name": self.pool.get(effect.instance_id).definition.name,
+                    "effect_summary": self.pool.get(effect.instance_id).definition.effect_summary,
+                }
                 for effect in self.effects
                 if effect.resolution_status == "pending"
                 and not self.pool.get(effect.instance_id).definition.is_trap

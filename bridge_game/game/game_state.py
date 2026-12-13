@@ -72,7 +72,7 @@ class GameState:
         self._round_score_preview = dict(scoring.player_round_scores)
         return scoring
 
-    def complete_current_round(self):
+    def complete_current_round(self, score_modifiers=()):
         if self.current_round is None:
             raise ValueError("There is no current round to complete")
 
@@ -91,6 +91,7 @@ class GameState:
             self.current_round_number,
             assignment,
             cumulative_scores=cumulative_scores,
+            score_modifiers=score_modifiers,
         )
         players_by_id = {player.player_id: player for player in self.players}
         for player_id, points in result.player_round_scores.items():

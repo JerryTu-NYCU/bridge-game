@@ -126,6 +126,7 @@ def create_round_result(
     round_number: int,
     contract_assignment: ContractAssignment,
     cumulative_scores=None,
+    score_modifiers=(),
 ) -> RoundResult:
     if len(round_.completed_tricks) != Round.TRICKS_PER_ROUND:
         raise ValueError("Round must contain exactly 13 completed tricks")
@@ -138,12 +139,20 @@ def create_round_result(
     scoring = BaseScoringPolicy().calculate(
         ScoringContext(round_, contract_assignment)
     )
+    player_round_scores = dict(scoring.player_round_scores)
+    if score_modifiers:
+        from bridge_game.skills.effects import apply_score_modifiers
+
+        player_round_scores = apply_score_modifiers(
+            player_round_scores,
+            score_modifiers,
+        )
     return RoundResult(
         round_number=round_number,
         contract_assignment=contract_assignment,
         trump=round_.trump,
         player_trick_counts=scoring.player_trick_counts,
-        player_round_scores=scoring.player_round_scores,
+        player_round_scores=player_round_scores,
         contract_met=scoring.contract_met,
         contract_bonus_awarded=scoring.contract_bonus_awarded,
         cumulative_scores_before_round=cumulative_scores,

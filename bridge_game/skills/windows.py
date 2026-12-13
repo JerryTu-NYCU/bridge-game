@@ -28,6 +28,21 @@ class SecretChoiceWindow:
             raise SkillWindowError("Choice is not one of this player's candidates")
         self.submissions[player_id] = choice
 
+    def submit_many(self, player_id, choices):
+        if self.closed:
+            raise SkillWindowError("Secret choice window is closed")
+        if player_id not in self.participant_ids:
+            raise SkillWindowError("Player is not a participant in this window")
+        if player_id in self.submissions:
+            raise SkillWindowError("Player has already submitted a choice")
+        selected = tuple(choices)
+        allowed = tuple(self.allowed_choices.get(player_id, ()))
+        if len(set(selected)) != len(selected):
+            raise SkillWindowError("Secret choices must be unique")
+        if not all(choice in allowed for choice in selected):
+            raise SkillWindowError("One or more choices are not allowed")
+        self.submissions[player_id] = selected
+
     @property
     def complete(self):
         return set(self.submissions) == set(self.participant_ids)
@@ -99,14 +114,22 @@ class SkillWindowManager:
         self._secret_windows = {}
         self._activation_windows = {}
 
-    def open_secret_choice(self, round_number, participant_ids, allowed_choices):
+    def open_secret_choice(
+        self,
+        round_number,
+        participant_ids,
+        allowed_choices,
+        phase="SKILL_SELECTION",
+        window_prefix="skill-selection",
+    ):
         if self.active_secret_window is not None:
             raise SkillWindowError("A secret choice window is already active")
         self._counter += 1
         window = SecretChoiceWindow(
-            window_id=f"skill-selection:r{round_number}:w{self._counter}",
+            window_id=f"{window_prefix}:r{round_number}:w{self._counter}",
             participant_ids=tuple(participant_ids),
             allowed_choices={key: tuple(value) for key, value in allowed_choices.items()},
+            phase=phase,
         )
         self._secret_windows[window.window_id] = window
         return window

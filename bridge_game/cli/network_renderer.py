@@ -16,6 +16,8 @@ RANK_SYMBOLS = {11: "J", 12: "Q", 13: "K", 14: "A"}
 PHASE_NAMES = {
     "bidding": "叫牌",
     "skill_selection": "選擇功能牌",
+    "post_bidding": "合約後技能",
+    "before_play": "出牌前技能",
     "skill_activation": "使用功能牌",
     "player_turn": "出牌",
     "trick_end": "墩結算",
@@ -68,7 +70,8 @@ class NetworkTableRenderer:
         phase = PHASE_NAMES.get(str(view.get("current_phase", "")), "等待")
         return (
             f"遊戲：{phase:<6}  合約：{self._contract_text(contract):<8}  "
-            f"王牌：{self._trump_text(contract.get('trump')):<3}  首引：{lead:<3}"
+            f"王牌：{self._trump_text(contract.get('trump')):<3}  首引：{lead:<3}  "
+            f"你的本輪倍率：{view.get('personal_round_multiplier', '1')}"
         )
 
     def _bid_info(self, view):
@@ -213,11 +216,13 @@ class NetworkTableRenderer:
     def _skill_section(self, view):
         if not view.get("skills_enabled"):
             return ["", "功能牌：未啟用（使用 --skills 啟動技能框架）"]
-        lines = ["", "你的功能牌（本階段效果尚未開放）"]
+        lines = ["", "你的功能牌"]
         hand = view.get("skill_hand", ())
         if hand:
             lines.extend(
-                f"  #{item.get('skill_number', '?')} {item.get('name', '?')}  強度 {item.get('strength', '?')}"
+                f"  #{item.get('skill_number', '?')} {item.get('name', '?')}  "
+                f"強度 {item.get('strength', '?')}｜"
+                f"{'可使用' if item.get('implemented') else '尚未開放'}"
                 for item in hand
             )
         else:
@@ -239,6 +244,45 @@ class NetworkTableRenderer:
                 )
             else:
                 lines.append("  請輸入 1、2 或 3 選擇功能牌")
+        window = view.get("skill_window") or {}
+        if window.get("phase") in {"POST_BIDDING", "BEFORE_PLAY"}:
+            lines.extend(["", "目前可用功能牌："])
+            allowed = set(window.get("allowed_skill_ids", ()))
+            available = [item for item in hand if item.get("instance_id") in allowed]
+            if available:
+                lines.extend(
+                    f"  #{item.get('skill_number', '?')} {item.get('name', '?')} "
+                    f"強度 {item.get('strength', '?')}｜{self._skill_description(item)}"
+                    for item in available
+                )
+                if window.get("phase") == "BEFORE_PLAY" and window.get("allowed_targets"):
+                    targets = ", ".join(
+                        f"{item.get('player_id')}({item.get('name')})"
+                        for item in window["allowed_targets"]
+                    )
+                    lines.append(f"  02 可選目標：{targets}")
+                if window.get("allowed_counts"):
+                    lines.append(f"  05 可交換張數：{', '.join(map(str, window['allowed_counts']))}")
+                lines.append("  輸入功能牌編號，或輸入 Skip")
+            else:
+                lines.append("  （沒有可使用的已實作功能牌）")
+        if window.get("phase") == "SKILL_EXCHANGE":
+            options = window.get("allowed_cards", ())
+            lines.extend(
+                [
+                    "",
+                    f"秘密交換：請選擇 {window.get('choice_count', '?')} 張牌",
+                    "  可選牌：" + "  ".join(
+                        f"{index + 1}:{self.card_text(card)}"
+                        for index, card in enumerate(options)
+                    ),
+                ]
+            )
+            if window.get("submitted"):
+                lines.append(
+                    f"  已提交，等待其他玩家（{window.get('submitted_count', 0)}/"
+                    f"{window.get('participant_count', 4)}）"
+                )
         return lines
 
     def _public_section(self, view):
@@ -250,7 +294,12 @@ class NetworkTableRenderer:
         else:
             lines.append("  合約獎勵：無")
         if effects:
-            lines.append(f"  公開效果：{len(effects)} 項（效果尚未開放）")
+            lines.append("  公開效果：")
+            for effect in effects:
+                lines.append(
+                    f"    #{effect.get('skill_number', '?')} {effect.get('name', '功能牌')}｜"
+                    f"{effect.get('effect_summary', '效果說明待補')}"
+                )
         return lines
 
     def _round_result_section(self, view):
@@ -296,6 +345,13 @@ class NetworkTableRenderer:
         phase = view.get("current_phase")
         if phase == "skill_selection":
             return "操作：輸入候選功能牌編號"
+        window = view.get("skill_window") or {}
+        if window.get("phase") == "SKILL_EXCHANGE":
+            if window.get("submitted"):
+                return "等待：其他玩家完成秘密交換"
+            return "操作：輸入要交換的手牌編號（逗號分隔）"
+        if window.get("phase") in {"POST_BIDDING", "BEFORE_PLAY"}:
+            return "操作：輸入功能牌編號或 Skip"
         if phase == "bidding":
             return "操作：輸入叫牌（例如 1 clubs）或 Pass"
         if view.get("current_player_id") == view.get("player_id"):
@@ -304,6 +360,8 @@ class NetworkTableRenderer:
 
     @staticmethod
     def _skill_description(item):
+        if item.get("effect_summary") and item.get("implemented"):
+            return item["effect_summary"]
         trigger = item.get("trigger_condition")
         translations = {
             "next bid turn": "下一位叫牌前",
@@ -317,6 +375,24 @@ class NetworkTableRenderer:
             "round ends": "本輪結束時",
         }
         return f"觸發：{translations.get(trigger, trigger)}" if trigger else "效果說明待補"
+
+    @classmethod
+    def render_private_history(cls, view):
+        """Render only the history explicitly authorized in this PlayerView."""
+        history = view.get("private_trick_history", ())
+        if not history:
+            return "牌海：目前沒有可查看的已完成牌墩。"
+        lines = ["本輪私人牌海（僅顯示已完成的墩）"]
+        for trick in history:
+            plays = "  ".join(
+                f"{cls._name(view, item.get('player_id'))}:{cls.card_text(item.get('card'))}"
+                for item in trick.get("plays", ())
+            )
+            lines.append(
+                f"  第 {trick.get('trick_number', '?')} 墩：{plays}｜"
+                f"勝者：{cls._name(view, trick.get('winner_id'))}"
+            )
+        return "\n".join(lines)
 
     @staticmethod
     def _is_completed_display(view):

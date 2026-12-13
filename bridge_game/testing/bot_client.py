@@ -22,6 +22,9 @@ class BotRunResult:
     round_results: list = field(default_factory=list)
     trick_count: int = 0
     error: str | None = None
+    skill_activations: list = field(default_factory=list)
+    skill_resolutions: list = field(default_factory=list)
+    skill_failures: list = field(default_factory=list)
 
 
 class BotClient:
@@ -120,6 +123,12 @@ class BotClient:
         elif message_type == MessageType.EVENT:
             event_type = payload.get("event_type")
             event_payload = payload.get("payload", {})
+            if event_type == "SKILL_ACTIVATED":
+                self.result.skill_activations.append(dict(event_payload))
+            elif event_type == "SKILL_EFFECT_RESOLVED":
+                self.result.skill_resolutions.append(dict(event_payload))
+            elif event_type == "SKILL_EFFECT_ENDED":
+                self.result.skill_failures.append(dict(event_payload))
             if event_type == "TRICK_COMPLETED":
                 self.result.trick_count += 1
             elif event_type == "ROUND_COMPLETED":

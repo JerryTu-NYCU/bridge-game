@@ -47,6 +47,7 @@ class GameServer:
         max_message_bytes=DEFAULT_MAX_MESSAGE_BYTES,
         skills_enabled=False,
         debug=False,
+        scenario_setup=None,
     ):
         self.host = host
         self.port = port
@@ -54,6 +55,9 @@ class GameServer:
         self.max_message_bytes = max_message_bytes
         self.skills_enabled = bool(skills_enabled)
         self.debug = bool(debug)
+        if scenario_setup is not None and not callable(scenario_setup):
+            raise TypeError("scenario_setup must be callable")
+        self.scenario_setup = scenario_setup
         self.logger = logger
         self.engine = None
         self.game_aborted = False
@@ -409,6 +413,11 @@ class GameServer:
             skills_enabled=self.skills_enabled,
         )
         self.engine.begin_round()
+        if self.scenario_setup is not None:
+            # This is a trusted local test hook.  It is never reachable as a
+            # client action and is intentionally applied before the first
+            # PlayerView is sent.
+            self.scenario_setup(self.engine)
         self._broadcast(
             MessageType.GAME_STARTED,
             {

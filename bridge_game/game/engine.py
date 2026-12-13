@@ -14,6 +14,8 @@ from bridge_game.game.actions import (
     ActionResult,
     ActionType,
 )
+from bridge_game.skills.effects import EffectResolution, ScoreModifier
+from bridge_game.skills.windows import SkillWindowError
 
 
 class GamePhase(Enum):
@@ -98,13 +100,24 @@ class GameEngine:
         )
         self._skill_public_seen = set()
         self._skill_private_seen = set()
+        self._post_bidding_remaining = []
+        self._before_play_player_id = None
+        self._forced_cards = {}
+        if self.skills_enabled:
+            self._register_phase6a_skills()
 
     @property
     def current_player(self):
+        if self.phase == GamePhase.POST_BIDDING:
+            for window in self.skill_engine.windows._activation_windows.values():
+                if not window.closed:
+                    return self._player_by_id(window.player_id)
+            return None
         if self.phase == GamePhase.BIDDING and self.bidding is not None:
             return self._player_by_id(self.bidding.current_player)
         if self.phase in {
             GamePhase.TRICK_START,
+            GamePhase.BEFORE_PLAY,
             GamePhase.PLAYER_TURN,
             GamePhase.TRICK_END,
             GamePhase.ROUND_SETTLEMENT,
@@ -147,6 +160,24 @@ class GameEngine:
         if self.phase == GamePhase.POST_ROUND:
             return f"post_round:r{self.game_state.current_round_number}"
         return None
+
+    def legal_cards_for(self, player_id):
+        """Return the currently authorized ordinary cards for one player."""
+        if self.current_round is None or self.current_player is None:
+            return ()
+        player = self._player_by_id(player_id)
+        if self.current_player is not player or self.phase != GamePhase.PLAYER_TURN:
+            return ()
+        lead_suit = self.current_round.current_trick.lead_suit
+        legal = [
+            card
+            for card in player.hand.cards
+            if self._card_is_legal(player, card, lead_suit)
+        ]
+        forced = self._forced_cards.get(self._turn_key(player_id))
+        if forced is not None:
+            return (forced,) if forced in legal else ()
+        return tuple(legal)
 
     def begin_round(self):
         """Deal a fresh round and open its bidding phase."""
@@ -265,6 +296,9 @@ class GameEngine:
         player = self._player_by_id(player_id)
         if self.current_round.current_player is not player:
             raise ValueError("It is not this player's turn")
+        forced = self._forced_cards.get(self._turn_key(player_id))
+        if forced is not None and card != forced:
+            raise ValueError("A skill effect requires a different card")
 
         self._resolve_skill_event(
             "BEFORE_PLAY",
@@ -287,6 +321,7 @@ class GameEngine:
         if winner is None:
             self.phase = GamePhase.PLAYER_TURN
             self._advance_revision()
+            self._begin_before_play()
             return None
 
         self.phase = GamePhase.TRICK_END
@@ -305,6 +340,8 @@ class GameEngine:
         else:
             self.phase = GamePhase.PLAYER_TURN
         self._advance_revision()
+        if self.phase == GamePhase.PLAYER_TURN:
+            self._begin_before_play()
         return winner
 
     def finish_round(self):
@@ -318,7 +355,9 @@ class GameEngine:
             "ROUND_SETTLEMENT",
             {"round_number": self.game_state.current_round_number},
         )
-        result = self.game_state.complete_current_round()
+        result = self.game_state.complete_current_round(
+            self.skill_engine.score_modifiers if self.skills_enabled else ()
+        )
         self.last_round_result = result
         if self.skills_enabled:
             self.skill_engine.settle_reward(
@@ -475,10 +514,7 @@ class GameEngine:
 
         event_start = len(self._public_events)
 
-        if action_request.action_type in {
-            ActionType.SELECT_SKILL,
-            ActionType.SUBMIT_SECRET_CHOICE,
-        }:
+        if action_request.action_type == ActionType.SELECT_SKILL:
             if not self.skills_enabled or self.phase != GamePhase.SKILL_SELECTION:
                 return self._remember_and_return(
                     request_key,
@@ -514,6 +550,46 @@ class GameEngine:
                     ActionErrorCode.INVALID_SKILL_CHOICE,
                     str(error),
                 )
+        elif action_request.action_type == ActionType.SUBMIT_SECRET_CHOICE:
+            if not self.skills_enabled:
+                return self._remember_and_return(
+                    request_key,
+                    fingerprint,
+                    ActionErrorCode.SKILL_NOT_AVAILABLE,
+                    "Skill mode is disabled",
+                )
+            window_id = action_request.parameters.get("window_id", self.action_window)
+            try:
+                if self.phase == GamePhase.SKILL_SELECTION:
+                    raise SkillWindowError("Use SELECT_SKILL during skill selection")
+                if self.phase != GamePhase.BEFORE_PLAY:
+                    raise SkillWindowError("Secret exchange is not active")
+                cards = tuple(
+                    self._card_from_parameters({"card": item})
+                    for item in action_request.parameters.get("cards", ())
+                )
+                complete = self.skill_engine.submit_exchange(
+                    authenticated_player_id,
+                    window_id,
+                    cards,
+                )
+                if complete:
+                    self.skill_engine.close_exchange()
+                    self._resolve_skill_event(
+                        "BEFORE_PLAY",
+                        "SKILL_EXCHANGE_READY",
+                        {"window_id": window_id},
+                    )
+                    self._finish_before_play()
+                else:
+                    self._advance_revision()
+            except (TypeError, ValueError, SkillWindowError) as error:
+                return self._remember_and_return(
+                    request_key,
+                    fingerprint,
+                    ActionErrorCode.INVALID_SKILL_CHOICE,
+                    str(error),
+                )
         elif action_request.action_type == ActionType.USE_SKILL:
             if not self.skills_enabled:
                 return self._remember_and_return(
@@ -529,13 +605,26 @@ class GameEngine:
                     action_request.parameters.get("skill_instance_id"),
                 )
                 parameters = action_request.parameters.get("skill_parameters", {})
-                self.skill_engine.use_skill(
+                parameters = dict(action_request.parameters.get("skill_parameters", {}))
+                instance = self.skill_engine.pool.get(instance_id)
+                self._validate_phase6a_parameters(
+                    authenticated_player_id,
+                    instance.skill_id,
+                    parameters,
+                )
+                _, effect = self.skill_engine.use_skill(
                     authenticated_player_id,
                     window_id,
                     instance_id,
                     parameters,
                 )
+                self._resolve_skill_event(
+                    "POST_BIDDING" if self.phase == GamePhase.POST_BIDDING else "BEFORE_PLAY",
+                    "SKILL_DEPLOYED",
+                    {"effect_id": effect.effect_id, "player_id": authenticated_player_id},
+                )
                 self._advance_revision()
+                self._after_skill_action()
             except ValueError as error:
                 return self._remember_and_return(
                     request_key,
@@ -559,6 +648,7 @@ class GameEngine:
                     action_request.parameters.get("window_id", self.action_window),
                 )
                 self._advance_revision()
+                self._after_skill_action()
             except (TypeError, ValueError) as error:
                 return self._remember_and_return(
                     request_key,
@@ -746,8 +836,18 @@ class GameEngine:
         )
         self.bidding = None
         self._deal_validated = False
-        self.phase = GamePhase.PLAYER_TURN
+        if self.skills_enabled:
+            self.phase = GamePhase.POST_BIDDING
+            self._post_bidding_remaining = [
+                player.player_id
+                for player in self.game_state.players_in_seat_order()
+            ]
+            self._advance_post_bidding()
+        else:
+            self.phase = GamePhase.PLAYER_TURN
         self._advance_revision()
+        if not self.skills_enabled:
+            self._begin_before_play()
         return round_
 
     def _open_contract_if_finished(self):
@@ -783,8 +883,238 @@ class GameEngine:
                 "bidder_id": round_.bidding_result.bidder_id,
             },
         )
-        self.phase = GamePhase.PLAYER_TURN
+        if self.skills_enabled:
+            self._post_bidding_remaining = [
+                player.player_id
+                for player in self.game_state.players_in_seat_order()
+            ]
+            self._advance_post_bidding()
+        else:
+            self.phase = GamePhase.PLAYER_TURN
         return round_
+
+    def _register_phase6a_skills(self):
+        self.skill_engine.register_handler("skill_02", self._resolve_skill_02)
+        self.skill_engine.register_handler("skill_05", self._resolve_skill_05)
+        self.skill_engine.register_handler("skill_07", self._resolve_skill_07)
+        self.skill_engine.register_handler("skill_13", self._resolve_skill_13)
+
+    def _advance_post_bidding(self):
+        if self.phase != GamePhase.POST_BIDDING:
+            return
+        while self._post_bidding_remaining:
+            player_id = self._post_bidding_remaining.pop(0)
+            window = self.skill_engine.open_activation_window(
+                player_id,
+                "POST_BIDDING",
+            )
+            if window is not None:
+                self._advance_revision()
+                return
+        self.phase = GamePhase.PLAYER_TURN
+        self._advance_revision()
+        self._begin_before_play()
+
+    def _begin_before_play(self):
+        if not self.skills_enabled:
+            return
+        if self.phase != GamePhase.PLAYER_TURN or self.current_round is None:
+            return
+        player = self.current_round.current_player
+        if player is None:
+            return
+        self._before_play_player_id = player.player_id
+        self.phase = GamePhase.BEFORE_PLAY
+        window = self.skill_engine.open_activation_window(
+            player.player_id,
+            "BEFORE_PLAY",
+        )
+        if window is not None:
+            self._advance_revision()
+            return
+        self._finish_before_play()
+
+    def _after_skill_action(self):
+        if self.skill_engine.active_secret_window is not None:
+            return
+        if self.phase == GamePhase.POST_BIDDING:
+            self._advance_post_bidding()
+        elif self.phase == GamePhase.BEFORE_PLAY:
+            self._finish_before_play()
+
+    def _finish_before_play(self):
+        if self.phase != GamePhase.BEFORE_PLAY or self.current_round is None:
+            return
+        player = self.current_round.current_player
+        if player is None:
+            return
+        self._resolve_skill_event(
+            "BEFORE_PLAY",
+            "TARGET_PLAY_PREPARE",
+            {"player_id": player.player_id},
+        )
+        self.phase = GamePhase.PLAYER_TURN
+        self._advance_revision()
+
+    def _turn_key(self, player_id):
+        return (
+            self.game_state.current_round_number,
+            len(self.current_round.completed_tricks) + 1 if self.current_round else None,
+            player_id,
+        )
+
+    @staticmethod
+    def _card_is_legal(player, card, lead_suit):
+        if lead_suit is None:
+            return True
+        has_lead = any(item.suit == lead_suit for item in player.hand.cards)
+        return not has_lead or card.suit == lead_suit
+
+    def _validate_phase6a_parameters(self, player_id, skill_id, parameters):
+        if skill_id == "skill_13":
+            if parameters:
+                raise ValueError("Skill 13 does not accept parameters")
+            if self.phase != GamePhase.POST_BIDDING:
+                raise ValueError("Skill 13 is only available after bidding")
+            return
+        if skill_id == "skill_07":
+            if parameters:
+                raise ValueError("Skill 07 does not accept parameters")
+            return
+        if skill_id == "skill_05":
+            if set(parameters) != {"count"}:
+                raise ValueError("Skill 05 requires count 1, 2, or 3")
+            count = parameters.get("count")
+            if isinstance(count, bool) or count not in {1, 2, 3}:
+                raise ValueError("Skill 05 count must be 1, 2, or 3")
+            return
+        if skill_id == "skill_02":
+            if set(parameters) != {"target_player_id"}:
+                raise ValueError("Skill 02 requires target_player_id")
+            target_id = parameters["target_player_id"]
+            target = self._player_by_id(target_id)
+            if target_id == player_id:
+                raise ValueError("Skill 02 cannot target yourself")
+            if self.current_round is None:
+                raise ValueError("Skill 02 requires an active trick")
+            trick = self.current_round.current_trick
+            if target is trick.leader:
+                raise ValueError("Skill 02 cannot target the trick leader")
+            if any(item is target for item, _ in trick.plays):
+                raise ValueError("Skill 02 target has already played")
+            return
+
+    def _resolve_skill_13(self, effect, event, context):
+        if event["event_type"] != "SKILL_DEPLOYED":
+            return EffectResolution(effect.effect_id, "pending", False, "Waiting for deployment")
+        modifier_id = f"{effect.effect_id}:score"
+        if any(item.modifier_id == modifier_id for item in self.skill_engine.score_modifiers):
+            return True
+        self.skill_engine.add_score_modifier(
+            ScoreModifier(
+                modifier_id=modifier_id,
+                owner_player_id=effect.owner_player_id,
+                multiplier="1.25",
+                source_instance_id=effect.instance_id,
+            )
+            )
+        return EffectResolution(
+            effect.effect_id,
+            "pending",
+            True,
+            "Score modifier remains active until round settlement",
+        )
+
+    def _resolve_skill_07(self, effect, event, context):
+        if event["event_type"] != "SKILL_DEPLOYED":
+            return EffectResolution(effect.effect_id, "pending", False, "Waiting for deployment")
+        self.skill_engine.grant_history_access(effect.owner_player_id)
+        return EffectResolution(
+            effect.effect_id,
+            "pending",
+            True,
+            "Private trick history remains available until round end",
+        )
+
+    def _resolve_skill_02(self, effect, event, context):
+        event_type = event["event_type"]
+        if event_type == "SKILL_DEPLOYED":
+            return EffectResolution(effect.effect_id, "pending", False, "Waiting for target turn")
+        if event_type != "TARGET_PLAY_PREPARE":
+            return EffectResolution(effect.effect_id, "pending", False, "Waiting for target turn")
+        target_id = effect.parameters.get("target_player_id")
+        if target_id != event["payload"].get("player_id"):
+            return EffectResolution(effect.effect_id, "pending", False, "Waiting for target turn")
+        player = self._player_by_id(target_id)
+        trick = self.current_round.current_trick
+        lead_suit = trick.lead_suit
+        candidates = [
+            card for card in player.hand.cards
+            if lead_suit is not None and card.suit == lead_suit
+        ]
+        if not candidates and trick.trump is not None:
+            candidates = [card for card in player.hand.cards if card.suit == trick.trump]
+        if not candidates:
+            return False
+        forced = max(candidates, key=lambda card: card.rank.value)
+        self._forced_cards[self._turn_key(target_id)] = forced
+        return True
+
+    def _resolve_skill_05(self, effect, event, context):
+        event_type = event["event_type"]
+        if event_type == "SKILL_DEPLOYED":
+            count = effect.parameters["count"]
+            participants = self.game_state.players_in_seat_order()
+            if any(len(player.hand) < count for player in participants):
+                return False
+            self.skill_engine.open_exchange_window(
+                effect.effect_id,
+                [player.player_id for player in participants],
+                count,
+                [player.player_id for player in participants],
+                {player.player_id: tuple(player.hand.cards) for player in participants},
+            )
+            return EffectResolution(effect.effect_id, "pending", False, "Waiting for four secret submissions")
+        if event_type != "SKILL_EXCHANGE_READY":
+            return EffectResolution(effect.effect_id, "pending", False, "Waiting for exchange")
+        context_data = self.skill_engine.exchange_context
+        if context_data is None or context_data["effect_id"] != effect.effect_id:
+            return EffectResolution(effect.effect_id, "pending", False, "Waiting for exchange")
+        submissions = self.skill_engine.exchange_submissions()
+        if set(submissions) != set(context_data["participant_ids"]):
+            return EffectResolution(effect.effect_id, "pending", False, "Waiting for exchange")
+        players = {player.player_id: player for player in self.players}
+        for player_id, cards in submissions.items():
+            if len(cards) != context_data["count"] or len(set(cards)) != len(cards):
+                return False
+            if not all(card in players[player_id].hand.cards for card in cards):
+                return False
+        order = context_data["seat_order"]
+        for index, source_id in enumerate(order):
+            target_id = order[(index + 1) % len(order)]
+            for card in submissions[source_id]:
+                players[source_id].hand.remove(card)
+                players[target_id].hand.add(card)
+        for player_id, cards in submissions.items():
+            received = submissions[order[(order.index(player_id) - 1) % len(order)]]
+            self.skill_engine._emit_private(
+                player_id,
+                "SKILL_EXCHANGE_COMPLETED",
+                {
+                    "sent": [
+                        {"suit": card.suit.value, "rank": card.rank.value}
+                        for card in cards
+                    ],
+                    "received": [
+                        {"suit": card.suit.value, "rank": card.rank.value}
+                        for card in received
+                    ],
+                },
+            )
+        if self._deal_validated:
+            self._validate_active_cards()
+        self.skill_engine.exchange_context = None
+        return True
 
     def _refresh_contract_assignment(self):
         if self.current_round is not None and self.current_round.bidding_result is not None:
