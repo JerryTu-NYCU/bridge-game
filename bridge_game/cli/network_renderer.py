@@ -200,6 +200,11 @@ class NetworkTableRenderer:
             item = (index, card, "*" if self._card_key(card) in legal else "-")
             (groups[suit] if suit in groups else other).append(item)
         lines = ["你的手牌（* = 合法出牌）"]
+        pending = view.get("pending_replay")
+        if pending:
+            lines.append(
+                f"敗者食塵：{self.card_text(pending.get('card', {}))} 已撤回，請選另一張合法牌"
+            )
         for suit in SUIT_ORDER:
             if groups[suit]:
                 lines.append(self._hand_row(SUIT_NAMES[suit], groups[suit]))
@@ -227,6 +232,20 @@ class NetworkTableRenderer:
             )
         else:
             lines.append("  （目前沒有持有的功能牌）")
+        private_effects = view.get("private_active_effects", ())
+        if private_effects:
+            lines.append("  私人等待中的效果：")
+            for effect in private_effects:
+                number = effect.get("skill_number", "?")
+                if number == 17:
+                    status = "等待下一個符合條件的技能首次生效"
+                elif number == 20:
+                    status = "等待目標第一次合法出牌"
+                elif number == 16:
+                    status = "等待下一墩開始或輪末處理"
+                else:
+                    status = effect.get("effect_summary", "等待生效")
+                lines.append(f"    #{number:02d} {effect.get('name', '功能牌')}：{status}")
         candidates = view.get("skill_candidates", ())
         if candidates:
             lines.extend(["", "本輪三選一："])
@@ -261,6 +280,13 @@ class NetworkTableRenderer:
                         for item in window["allowed_targets"]
                     )
                     lines.append(f"  02 可選目標：{targets}")
+                for number, key in ((20, "allowed_targets_20"), (16, "allowed_targets_16")):
+                    if window.get(key):
+                        targets = ", ".join(
+                            f"{item.get('player_id')}({item.get('name')})"
+                            for item in window[key]
+                        )
+                        lines.append(f"  {number:02d} 可選目標：{targets}")
                 if window.get("allowed_counts"):
                     lines.append(f"  05 可交換張數：{', '.join(map(str, window['allowed_counts']))}")
                 lines.append("  輸入功能牌編號，或輸入 Skip")
@@ -334,6 +360,24 @@ class NetworkTableRenderer:
                 text = f"本墩勝者：{self._name(view, payload.get('winner_id'))}"
             elif event_type == "CARD_PLAYED":
                 text = f"{self._name(view, payload.get('player_id'))} 出牌"
+            elif event_type == "CARD_RETRACTED":
+                text = f"{self._name(view, payload.get('player_id'))} 的牌被撤回，等待重出"
+            elif event_type == "SKILL_CANCELLED_BY_DISC":
+                text = (
+                    f"{payload.get('disc_skill_name', '光碟 DISC')}（"
+                    f"{self._name(view, payload.get('disc_owner_id'))}）抵銷 "
+                    f"{payload.get('skill_name', '功能牌')}（"
+                    f"{self._name(view, payload.get('owner_player_id'))}）"
+                )
+            elif event_type == "SKILL_EFFECT_RESOLVED":
+                target_ids = payload.get("target_player_ids") or []
+                target = f"，目標：{', '.join(str(item) for item in target_ids)}" if target_ids else ""
+                text = (
+                    f"{payload.get('skill_name', payload.get('skill_id', '功能牌'))} "
+                    f"由{self._name(view, payload.get('owner_player_id'))}生效{target}"
+                )
+            elif event_type == "SKILL_SEAT_TEAM_SWAPPED":
+                text = "上書大人可真機靈：座位與隊伍已交換"
             elif event_type == "ROUND_COMPLETED":
                 text = "本輪結算完成"
             else:
@@ -354,6 +398,8 @@ class NetworkTableRenderer:
             return "操作：輸入功能牌編號或 Skip"
         if phase == "bidding":
             return "操作：輸入叫牌（例如 1 clubs）或 Pass"
+        if view.get("pending_replay"):
+            return "操作：敗者食塵生效，請輸入另一張合法手牌編號"
         if view.get("current_player_id") == view.get("player_id"):
             return "操作：輸入手牌下方的編號出牌"
         return f"等待：{self._name(view, view.get('current_player_id'))} 行動"

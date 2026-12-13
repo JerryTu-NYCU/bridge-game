@@ -15,6 +15,7 @@ from bridge_game.game.actions import (
     ActionType,
 )
 from bridge_game.skills.effects import EffectResolution, ScoreModifier
+from bridge_game.skills.phase6b_rules import PHASE6B_RULE_DEFAULTS
 from bridge_game.skills.windows import SkillWindowError
 
 
@@ -103,8 +104,11 @@ class GameEngine:
         self._post_bidding_remaining = []
         self._before_play_player_id = None
         self._forced_cards = {}
+        self._pending_replay = None
+        self._post_round_effects_processed = False
         if self.skills_enabled:
-            self._register_phase6a_skills()
+            self._register_phase6b_skills()
+            self.skill_engine.set_disc_resolver(self._disc_resolver)
 
     @property
     def current_player(self):
@@ -150,6 +154,12 @@ class GameEngine:
                 f"a{self._bidding_attempt}:turn{self.bidding.current_index}"
             )
         if self.phase == GamePhase.PLAYER_TURN and self.current_round is not None:
+            if self._pending_replay is not None:
+                return (
+                    f"replay_card:r{self.game_state.current_round_number}:"
+                    f"trick{len(self.current_round.completed_tricks) + 1}:"
+                    f"player{self.current_round.current_player.player_id}"
+                )
             return (
                 f"play_card:r{self.game_state.current_round_number}:"
                 f"trick{len(self.current_round.completed_tricks) + 1}:"
@@ -175,6 +185,9 @@ class GameEngine:
             if self._card_is_legal(player, card, lead_suit)
         ]
         forced = self._forced_cards.get(self._turn_key(player_id))
+        pending = self._pending_replay
+        if pending is not None and pending["player_id"] == player_id:
+            legal = [card for card in legal if card != pending["card"]]
         if forced is not None:
             return (forced,) if forced in legal else ()
         return tuple(legal)
@@ -195,6 +208,9 @@ class GameEngine:
         self.current_round = None
         self.contract_assignment = None
         self.last_round_result = None
+        self._pending_replay = None
+        self._post_round_effects_processed = False
+        self._forced_cards = {}
         if self.skills_enabled:
             self.phase = GamePhase.SKILL_OFFER
             self.skill_engine.start_round(self.game_state.current_round_number)
@@ -291,26 +307,56 @@ class GameEngine:
             return self.play_card(action.actor_id, action.value)
         raise ValueError(f"Unknown action type: {action.action_type}")
 
-    def play_card(self, player_id, card):
+    def play_card(self, player_id, card, *, replay=False):
         self._require_phase(GamePhase.PLAYER_TURN)
         player = self._player_by_id(player_id)
         if self.current_round.current_player is not player:
             raise ValueError("It is not this player's turn")
+        pending_replay = self._pending_replay
+        if replay:
+            if pending_replay is None or pending_replay["player_id"] != player_id:
+                raise ValueError("There is no replay card window for this player")
+            if card == pending_replay["card"]:
+                raise ValueError("The withdrawn card cannot be played again")
+        elif pending_replay is not None:
+            raise ValueError("A different legal card is required after the withdrawn card")
+        if card not in player.hand.cards:
+            raise ValueError("Card is not in the player's hand")
+        if not self._card_is_legal(
+            player,
+            card,
+            self.current_round.current_trick.lead_suit,
+        ):
+            raise ValueError("Illegal card")
         forced = self._forced_cards.get(self._turn_key(player_id))
         if forced is not None and card != forced:
             raise ValueError("A skill effect requires a different card")
 
-        self._resolve_skill_event(
-            "BEFORE_PLAY",
-            "PLAY_ATTEMPT",
-            {"player_id": player_id, "card": card},
-        )
+        if not replay:
+            self._resolve_skill_event(
+                "BEFORE_PLAY",
+                "PLAY_ATTEMPT",
+                {"player_id": player_id, "card": card},
+            )
+            if self._pending_replay is not None:
+                self._record_event(
+                    "CARD_RETRACTED",
+                    {
+                        "player_id": player_id,
+                        "card": self._card_payload(card),
+                        "skill_number": 20,
+                    },
+                )
+                self._advance_revision()
+                return None
         winner = self.current_round.play_card(player, card)
         self._resolve_skill_event(
             "PLAY_ATTEMPT",
             "CARD_COMMITTED",
             {"player_id": player_id, "card": card},
         )
+        if replay:
+            self._pending_replay = None
         self._record_event(
             "CARD_PLAYED",
             {"player_id": player_id, "card": card},
@@ -341,6 +387,14 @@ class GameEngine:
             self.phase = GamePhase.PLAYER_TURN
         self._advance_revision()
         if self.phase == GamePhase.PLAYER_TURN:
+            self._resolve_skill_event(
+                "TRICK_START",
+                "TRICK_START",
+                {
+                    "trick_number": len(self.current_round.completed_tricks) + 1,
+                    "leader_id": winner.player_id,
+                },
+            )
             self._begin_before_play()
         return winner
 
@@ -364,15 +418,27 @@ class GameEngine:
                 result.contract_met,
                 result.contract_assignment.bidder_id,
             )
-            self.skill_engine.end_round()
-            self._sync_skill_events()
         self.current_round = None
         self.contract_assignment = None
         self._record_event(
             "ROUND_COMPLETED",
             {"round_number": result.round_number},
         )
-        self.phase = GamePhase.POST_ROUND if self.is_finished else GamePhase.ROUND_END
+        # Every round passes through POST_ROUND.  This is required for a trap
+        # deployed on trick 13 (notably skill 16) and keeps settlement ahead
+        # of any seat/team mutation.
+        self.phase = GamePhase.POST_ROUND
+        if self.skills_enabled:
+            self._resolve_skill_event(
+                "POST_ROUND",
+                "POST_ROUND",
+                {"round_number": result.round_number},
+            )
+            self.skill_engine.end_round()
+            self._sync_skill_events()
+        self._post_round_effects_processed = True
+        if not self.is_finished:
+            self.phase = GamePhase.ROUND_END
         self._advance_revision()
         return result
 
@@ -385,7 +451,7 @@ class GameEngine:
         """
         if self.phase != GamePhase.POST_ROUND:
             raise ValueError("Game is not in post-round phase")
-        if self.skills_enabled:
+        if self.skills_enabled and not self._post_round_effects_processed:
             self._resolve_skill_event(
                 "POST_ROUND",
                 "POST_ROUND",
@@ -393,6 +459,7 @@ class GameEngine:
             )
             self.skill_engine.end_round()
             self._sync_skill_events()
+            self._post_round_effects_processed = True
         self.phase = GamePhase.ROUND_CLEANUP
         self.game_state.mark_game_end()
         self.phase = GamePhase.GAME_END
@@ -656,16 +723,38 @@ class GameEngine:
                     ActionErrorCode.INVALID_SKILL,
                     str(error),
                 )
-        elif action_request.action_type in {
-            ActionType.SKILL_RESPONSE,
-            ActionType.REPLAY_CARD,
-        }:
+        elif action_request.action_type == ActionType.SKILL_RESPONSE:
             return self._remember_and_return(
                 request_key,
                 fingerprint,
                 ActionErrorCode.INVALID_ACTION_TYPE,
                 f"{action_request.action_type} is reserved for a later skill phase",
             )
+        elif action_request.action_type == ActionType.REPLAY_CARD:
+            if self.phase != GamePhase.PLAYER_TURN or self._pending_replay is None:
+                return self._remember_and_return(
+                    request_key,
+                    fingerprint,
+                    ActionErrorCode.INVALID_PHASE,
+                    "REPLAY_CARD is only accepted after a card has been withdrawn",
+                )
+            if self.current_player.player_id != authenticated_player_id:
+                return self._remember_and_return(
+                    request_key,
+                    fingerprint,
+                    ActionErrorCode.NOT_YOUR_TURN,
+                    "It is not this player's replay turn",
+                )
+            try:
+                card = self._card_from_parameters(action_request.parameters)
+                self.play_card(authenticated_player_id, card, replay=True)
+            except (TypeError, ValueError) as error:
+                return self._remember_and_return(
+                    request_key,
+                    fingerprint,
+                    ActionErrorCode.INVALID_CARD,
+                    str(error),
+                )
         elif action_request.action_type == ActionType.BID:
             if self.phase != GamePhase.BIDDING:
                 return self._remember_and_return(
@@ -893,11 +982,16 @@ class GameEngine:
             self.phase = GamePhase.PLAYER_TURN
         return round_
 
-    def _register_phase6a_skills(self):
+    def _register_phase6b_skills(self):
         self.skill_engine.register_handler("skill_02", self._resolve_skill_02)
         self.skill_engine.register_handler("skill_05", self._resolve_skill_05)
         self.skill_engine.register_handler("skill_07", self._resolve_skill_07)
         self.skill_engine.register_handler("skill_13", self._resolve_skill_13)
+        self.skill_engine.register_handler("skill_16", self._resolve_skill_16)
+        self.skill_engine.register_handler("skill_17", self._resolve_skill_17)
+        self.skill_engine.register_handler("skill_20", self._resolve_skill_20)
+
+    _register_phase6a_skills = _register_phase6b_skills
 
     def _advance_post_bidding(self):
         if self.phase != GamePhase.POST_BIDDING:
@@ -1003,6 +1097,32 @@ class GameEngine:
             if any(item is target for item, _ in trick.plays):
                 raise ValueError("Skill 02 target has already played")
             return
+        if skill_id == "skill_17":
+            if parameters:
+                raise ValueError("Skill 17 does not accept parameters")
+            return
+        if skill_id == "skill_20":
+            if set(parameters) != {"target_player_id"}:
+                raise ValueError("Skill 20 requires target_player_id")
+            target_id = parameters["target_player_id"]
+            target = self._player_by_id(target_id)
+            if target_id == player_id:
+                raise ValueError("Skill 20 cannot target yourself")
+            if self.current_round is None:
+                raise ValueError("Skill 20 requires an active trick")
+            if any(item is target for item, _ in self.current_round.current_trick.plays):
+                raise ValueError("Skill 20 target has already played")
+            return
+        if skill_id == "skill_16":
+            if set(parameters) != {"target_player_id"}:
+                raise ValueError("Skill 16 requires target_player_id")
+            target_id = parameters["target_player_id"]
+            if target_id == player_id:
+                raise ValueError("Skill 16 cannot target yourself")
+            target = self._player_by_id(target_id)
+            if self.game_state.team_of(target_id) is self.game_state.team_of(player_id):
+                raise ValueError("Skill 16 can only target an enemy player")
+            return
 
     def _resolve_skill_13(self, effect, event, context):
         if event["event_type"] != "SKILL_DEPLOYED":
@@ -1023,6 +1143,17 @@ class GameEngine:
             "pending",
             True,
             "Score modifier remains active until round settlement",
+        )
+
+    def _resolve_skill_17(self, effect, event, context):
+        # Deployment is intentionally not a resolution event.  The effect
+        # stays ACTIVE and private until the shared DISC hook consumes it or
+        # round cleanup expires it.
+        return EffectResolution(
+            effect.effect_id,
+            "pending",
+            False,
+            "Waiting for the next eligible skill resolution",
         )
 
     def _resolve_skill_07(self, effect, event, context):
@@ -1058,6 +1189,89 @@ class GameEngine:
             return False
         forced = max(candidates, key=lambda card: card.rank.value)
         self._forced_cards[self._turn_key(target_id)] = forced
+        return True
+
+    def _resolve_skill_20(self, effect, event, context):
+        event_type = event["event_type"]
+        if event_type == "SKILL_DEPLOYED":
+            return EffectResolution(
+                effect.effect_id,
+                "pending",
+                False,
+                "Waiting for target's first legal card",
+            )
+        target_id = effect.parameters.get("target_player_id")
+        if event_type == "PLAY_ATTEMPT":
+            if target_id != event["payload"].get("player_id"):
+                return EffectResolution(effect.effect_id, "pending", False, "Waiting for target")
+            if self._forced_cards.get(self._turn_key(target_id)) is not None:
+                return False
+            card = event["payload"].get("card")
+            legal_alternatives = [
+                candidate
+                for candidate in self.legal_cards_for(target_id)
+                if candidate != card
+            ]
+            if not legal_alternatives:
+                return False
+            self._pending_replay = {
+                "player_id": target_id,
+                "card": card,
+                "effect_id": effect.effect_id,
+                "skill_id": effect.skill_id,
+            }
+            return EffectResolution(
+                effect.effect_id,
+                "pending",
+                True,
+                "First card is withdrawn; waiting for a different legal card",
+            )
+        if event_type == "CARD_COMMITTED":
+            if (
+                self._pending_replay is not None
+                and self._pending_replay["effect_id"] == effect.effect_id
+            ):
+                return True
+            return EffectResolution(effect.effect_id, "pending", False, "Waiting for target")
+        if event_type in {"TRICK_RESOLVE", "TRICK_END"} and not effect.first_resolved:
+            return False
+        return EffectResolution(effect.effect_id, "pending", False, "Waiting for target")
+
+    def _resolve_skill_16(self, effect, event, context):
+        if event["event_type"] == "SKILL_DEPLOYED":
+            return EffectResolution(effect.effect_id, "pending", False, "Waiting for next trick start")
+        if event["event_type"] not in {"TRICK_START", "POST_ROUND"}:
+            return EffectResolution(effect.effect_id, "pending", False, "Waiting for next trick start")
+        target_id = effect.parameters.get("target_player_id")
+        if (
+            PHASE6B_RULE_DEFAULTS["skill_16_recheck_enemy_at_resolution"]
+            and self.game_state.team_of(target_id)
+            is self.game_state.team_of(effect.owner_player_id)
+        ):
+            return False
+        before_owner = self._identity_snapshot(effect.owner_player_id)
+        before_target = self._identity_snapshot(target_id)
+        self.game_state.swap_seats_and_teams(effect.owner_player_id, target_id)
+        if self.current_round is not None:
+            self._refresh_contract_assignment()
+        after_owner = self._identity_snapshot(effect.owner_player_id)
+        after_target = self._identity_snapshot(target_id)
+        self._record_event(
+            "SKILL_SEAT_TEAM_SWAPPED",
+            {
+                "skill_number": 16,
+                "owner_player_id": effect.owner_player_id,
+                "target_player_id": target_id,
+                "before": {
+                    "owner": before_owner,
+                    "target": before_target,
+                },
+                "after": {
+                    "owner": after_owner,
+                    "target": after_target,
+                },
+            },
+        )
         return True
 
     def _resolve_skill_05(self, effect, event, context):
@@ -1115,6 +1329,101 @@ class GameEngine:
             self._validate_active_cards()
         self.skill_engine.exchange_context = None
         return True
+
+    def _disc_resolver(self, effect, event, context):
+        """Return the earliest eligible pending DISC, if this effect qualifies.
+
+        Eligibility is checked before the target handler runs so a DISC never
+        consumes itself, an illegal action, or a naturally failing effect.
+        The returned ActiveEffect is later consumed by SkillEngine, keeping
+        physical-card ownership in one place.
+        """
+        if (
+            PHASE6B_RULE_DEFAULTS["disc_cannot_cancel_disc"]
+            and effect.skill_id == "skill_17"
+        ) or effect.first_resolved:
+            return None
+        if not self._effect_ready_for_disc(effect, event):
+            return None
+        candidates = sorted(
+            (
+                candidate for candidate in self.skill_engine.effects
+                if candidate.skill_id == "skill_17"
+                and candidate.resolution_status == "pending"
+                and candidate.owner_player_id != effect.owner_player_id
+                and candidate.created_round == self.skill_engine.round_number
+            ),
+            key=lambda item: item.activation_sequence,
+        )
+        return candidates[0] if candidates else None
+
+    def _effect_ready_for_disc(self, effect, event):
+        event_type = event["event_type"]
+        payload = event.get("payload", {})
+        if event_type == "SKILL_DEPLOYED":
+            if payload.get("effect_id") != effect.effect_id:
+                return False
+            if effect.skill_id in {"skill_13", "skill_07"}:
+                return True
+            if effect.skill_id == "skill_05":
+                count = effect.parameters.get("count")
+                return count in {1, 2, 3} and all(
+                    len(player.hand) >= count
+                    for player in self.game_state.players_in_seat_order()
+                )
+            return False
+        if event_type == "TARGET_PLAY_PREPARE" and effect.skill_id == "skill_02":
+            target_id = effect.parameters.get("target_player_id")
+            if target_id != payload.get("player_id"):
+                return False
+            return self._forced_card_candidate(target_id) is not None
+        if event_type == "PLAY_ATTEMPT" and effect.skill_id == "skill_20":
+            target_id = effect.parameters.get("target_player_id")
+            if target_id != payload.get("player_id"):
+                return False
+            if self._forced_cards.get(self._turn_key(target_id)) is not None:
+                return False
+            card = payload.get("card")
+            return bool(
+                self._legal_cards_for_player(target_id, exclude_card=card)
+            )
+        if event_type in {"TRICK_START", "POST_ROUND"} and effect.skill_id == "skill_16":
+            target_id = effect.parameters.get("target_player_id")
+            return self.game_state.team_of(target_id) is not self.game_state.team_of(effect.owner_player_id)
+        return False
+
+    def _forced_card_candidate(self, target_id):
+        player = self._player_by_id(target_id)
+        trick = self.current_round.current_trick
+        lead_suit = trick.lead_suit
+        candidates = [
+            card for card in player.hand.cards
+            if lead_suit is not None and card.suit == lead_suit
+        ]
+        if not candidates and trick.trump is not None:
+            candidates = [card for card in player.hand.cards if card.suit == trick.trump]
+        return max(candidates, key=lambda card: card.rank.value) if candidates else None
+
+    def _legal_cards_for_player(self, player_id, exclude_card=None):
+        player = self._player_by_id(player_id)
+        trick = self.current_round.current_trick
+        cards = [
+            card for card in player.hand.cards
+            if self._card_is_legal(player, card, trick.lead_suit)
+            and card != exclude_card
+        ]
+        return cards
+
+    def _identity_snapshot(self, player_id):
+        return {
+            "player_id": player_id,
+            "seat_id": self.game_state.seat_of(player_id).value,
+            "team_id": self.game_state.team_of(player_id).team_id,
+        }
+
+    @staticmethod
+    def _card_payload(card):
+        return {"suit": card.suit.value, "rank": card.rank.value}
 
     def _refresh_contract_assignment(self):
         if self.current_round is not None and self.current_round.bidding_result is not None:

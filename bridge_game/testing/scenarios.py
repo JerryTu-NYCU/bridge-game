@@ -1,10 +1,11 @@
-"""Trusted, reproducible Phase 6A skill play scenarios.
+"""Trusted, reproducible Phase 6A/6B skill play scenarios.
 
 The setup hook only runs inside a locally-created :class:`GameServer`; normal
 remote clients cannot alter hands, ownership, or the skill pool.
 """
 
 import argparse
+from collections import Counter
 import random
 import threading
 
@@ -20,6 +21,17 @@ SCENARIOS = {
     "scenario_05": {"owners": {5: "P1"}},
     "scenario_02": {"owners": {2: "P1"}},
     "scenario_02_05": {"owners": {2: "P1", 5: "P2"}},
+    "scenario_17": {"owners": {17: "P1"}},
+    "scenario_17_05": {"owners": {17: "P1", 5: "P2"}},
+    "scenario_17_02": {"owners": {17: "P1", 2: "P2"}},
+    "scenario_20": {"owners": {20: "P1"}},
+    "scenario_20_target": {"owners": {20: "P2"}},
+    "scenario_02_20": {"owners": {2: "P1", 20: "P2"}},
+    "scenario_17_02_20": {"owners": {17: "P1", 2: "P2", 20: "P4"}},
+    "scenario_16": {"owners": {16: "P1"}},
+    "scenario_16_05": {"owners": {16: "P1", 5: "P2"}},
+    "scenario_16_final": {"owners": {16: "P1"}},
+    "scenario_17_16_final": {"owners": {17: "P1", 16: "P2"}},
 }
 
 
@@ -100,13 +112,66 @@ class ScenarioBotPolicy(BotPolicy):
             }
             if self.scenario_name == "scenario_07" and 7 in available and view.get("trick_number", 1) <= 1:
                 return self._request("SKIP_SKILL", {"window_id": view["action_window"]}, view, include_state_revision=False)
-            if self.scenario_name == "scenario_02_05" and 5 in available:
+            if self.scenario_name in {
+                "scenario_17_05", "scenario_02_05", "scenario_16_05"
+            } and 5 in available:
                 return self._request(
                     "USE_SKILL",
                     {"window_id": view["action_window"], "instance_id": available[5]["instance_id"], "skill_parameters": {"count": 1}},
                     view,
                     include_state_revision=False,
                 )
+            if self.scenario_name in {
+                "scenario_17", "scenario_17_05", "scenario_17_02",
+                "scenario_17_02_20", "scenario_17_16_final",
+            } and 17 in available:
+                return self._request(
+                    "USE_SKILL",
+                    {
+                        "window_id": view["action_window"],
+                        "instance_id": available[17]["instance_id"],
+                        "skill_parameters": {},
+                    },
+                    view,
+                    include_state_revision=False,
+                )
+            if 20 in available:
+                targets = window.get("allowed_targets_20", ())
+                if targets:
+                    return self._request(
+                        "USE_SKILL",
+                        {
+                            "window_id": view["action_window"],
+                            "instance_id": available[20]["instance_id"],
+                            "skill_parameters": {
+                                "target_player_id": targets[0]["player_id"]
+                            },
+                        },
+                        view,
+                        include_state_revision=False,
+                    )
+            if 16 in available:
+                if self.scenario_name in {"scenario_16_final", "scenario_17_16_final"} and view.get("trick_number", 1) < 13:
+                    return self._request(
+                        "SKIP_SKILL",
+                        {"window_id": view["action_window"]},
+                        view,
+                        include_state_revision=False,
+                    )
+                targets = window.get("allowed_targets_16", ())
+                if targets:
+                    return self._request(
+                        "USE_SKILL",
+                        {
+                            "window_id": view["action_window"],
+                            "instance_id": available[16]["instance_id"],
+                            "skill_parameters": {
+                                "target_player_id": targets[0]["player_id"]
+                            },
+                        },
+                        view,
+                        include_state_revision=False,
+                    )
         action = super().choose_action(view)
         return action
 
@@ -189,7 +254,7 @@ def run_external_scenario_bots(scenario_name, host="127.0.0.1", port=8765, seed=
 
 
 def build_argument_parser():
-    parser = argparse.ArgumentParser(description="Phase 6A trusted skill scenarios")
+    parser = argparse.ArgumentParser(description="Phase 6A/6B trusted skill scenarios")
     parser.add_argument("--scenario", choices=tuple(SCENARIOS))
     parser.add_argument("--server", action="store_true", help="Start a scenario server for one human plus three bots")
     parser.add_argument("--bots", action="store_true", help="Attach three scenario-aware bots to an existing scenario server")
@@ -204,7 +269,7 @@ def build_argument_parser():
 def main(argv=None):
     args = build_argument_parser().parse_args(argv)
     if not args.scenario or sum((args.server, args.bots, args.all_bots)) != 1:
-        print("請指定 --scenario scenario_13|scenario_07|scenario_05|scenario_02|scenario_02_05，並選 --server、--bots 或 --all-bots")
+        print("請指定 --scenario 及 --server、--bots 或 --all-bots")
         return 2
     if args.server:
         server = GameServer(
@@ -235,7 +300,73 @@ def main(argv=None):
     else:
         results = run_scenario(args.scenario, args.host, args.port, args.seed, args.timeout)
     for result in results:
-        print(f"{result.name}: completed={result.completed} rounds={len(result.round_results)} tricks={result.trick_count} error={result.error}")
+        print(
+            f"{result.name}: completed={result.completed} rounds={len(result.round_results)} "
+            f"tricks={result.trick_count} error={result.error} "
+            f"skill_activations={len(result.skill_activations)} "
+            f"resolved={len(result.skill_resolutions)} "
+            f"natural_failures={len(result.skill_failures)} "
+            f"disc_cancellations={len(result.skill_cancellations)}"
+        )
+    used = Counter()
+    resolved = Counter()
+    failed = Counter()
+    cancelled = Counter()
+    seen_used = set()
+    seen_resolved = set()
+    seen_failed = set()
+    seen_cancelled = set()
+    for result in results:
+        for event in result.skill_activations:
+            key = (
+                event.get("effect_id") or event.get("instance_id"),
+                event.get("skill_id"),
+                event.get("activation_sequence"),
+            )
+            if key in seen_used:
+                continue
+            seen_used.add(key)
+            number = event.get("skill_number") or str(event.get("skill_id", "")).split("_")[-1]
+            if not str(number).isdigit():
+                continue
+            used[int(number)] += 1
+        for event in result.skill_resolutions:
+            number = event.get("skill_number") or str(event.get("skill_id", "")).split("_")[-1]
+            key = event.get("effect_id") or (event.get("skill_id"), event.get("status"))
+            if key in seen_resolved:
+                continue
+            seen_resolved.add(key)
+            if not str(number).isdigit():
+                continue
+            resolved[int(number)] += 1
+        for event in result.skill_failures:
+            number = event.get("skill_number") or str(event.get("skill_id", "")).split("_")[-1]
+            key = event.get("effect_id") or (event.get("skill_id"), event.get("status"))
+            if key in seen_failed:
+                continue
+            seen_failed.add(key)
+            if not str(number).isdigit():
+                continue
+            failed[int(number)] += 1
+        for event in result.skill_cancellations:
+            number = event.get("skill_number") or str(event.get("skill_id", "")).split("_")[-1]
+            key = (event.get("effect_id"), event.get("disc_effect_id"))
+            if key in seen_cancelled:
+                continue
+            seen_cancelled.add(key)
+            if not str(number).isdigit():
+                continue
+            cancelled[int(number)] += 1
+            disc_number = event.get("disc_skill_number", 17)
+            cancelled[int(disc_number)] += 1
+    print(
+        "技能統計："
+        + "；".join(
+            f"#{number:02d} 使用{used[number]} 成功{resolved[number]} "
+            f"自然失效{failed[number]} 被DISC抵銷{cancelled[number]}"
+            for number in sorted(set(used) | set(resolved) | set(failed) | set(cancelled))
+        )
+    )
     return 0 if all(result.completed for result in results) else 1
 
 

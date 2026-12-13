@@ -9,7 +9,7 @@ features are separate phases and must not be implemented prematurely.
 
 ## Current Development Phase
 
-Phase 0, Phase 1A, Phase 1B, Phase 1C, Phase 2, Phase 3, Phase 4A, Phase 4B, Phase 4C, Phase 5, Phase 5.1, Phase 5.2, Phase 5.3, and Phase 6A are implemented. Phase 6B is paused until it is explicitly resumed:
+Phase 0, Phase 1A, Phase 1B, Phase 1C, Phase 2, Phase 3, Phase 4A, Phase 4B, Phase 4C, Phase 5, Phase 5.1, Phase 5.2, Phase 5.3, Phase 6A, and Phase 6B are implemented. Phase 7A is paused:
 
 - Phase 0: repository baseline, requirements/runtime check, and documentation.
 - Phase 1A: deal reset, 52-card integrity checks, injectable randomness, and
@@ -55,12 +55,16 @@ Phase 0, Phase 1A, Phase 1B, Phase 1C, Phase 2, Phase 3, Phase 4A, Phase 4B, Pha
 - Phase 6A: implemented only skills 02, 05, 07, and 13 through the existing
   Action API, ActivationWindow, SecretChoiceWindow, EffectResolver,
   PlayerView, SkillPool, and Network Terminal. Added trusted local TCP
-  scenarios. No Phase 6B skill is implemented.
+  scenarios.
+- Phase 6B: implemented skills 17 DISC, 20 敗者食塵, and 16 上書大人可真機靈.
+  DISC uses the common EffectResolver cancellation hook; 20 uses the existing
+  REPLAY_CARD ActionType; 16 uses the trusted atomic seat/team swap API.
+  Added privacy, replay, dynamic-seat, final-round, and TCP scenario coverage.
 
 Current boundaries:
 
-- Only Phase 6A skills 02, 05, 07, and 13 have production handlers. The other
-  21 skill definitions remain unavailable; Phase 6B is not started.
+- Only Phase 6A skills 02, 05, 07, 13 and Phase 6B skills 16, 17, 20 have
+  production handlers. The other 18 skill definitions remain unavailable.
 - Phase 3 supplies a localhost socket server/client and protocol; Phase 4A
   also supports explicitly requested `0.0.0.0` LAN binding. This remains a
   prototype and has not been tested across separate computers.
@@ -70,13 +74,12 @@ Current boundaries:
   configuration is changed by the project.
 - Bots are development/test tools only; they are not formal AI opponents and
   never take over a disconnected player.
-- No production skill handler, formal DISC card effect, full conflict resolver,
-  replay-card flow, or skill event priority implementation is enabled yet.
-  Dynamic seat/team functions remain trusted internal operations; clients
-  cannot invoke them as ordinary actions.
+- No Phase 7A skill handler, full conflict resolver, or general skill event
+  priority system is enabled yet. Dynamic seat/team functions remain trusted
+  internal operations; clients cannot invoke them as ordinary actions.
 - Phase 5 is opt-in through `skills_enabled` or the `--skills` development
   switch. The default game remains the original no-skill game.
-- Phase 6A must not begin Phase 6B work. Skills 03, 16, 17, 20 and all other
+- Phase 6B must not begin Phase 7A work. Skills 03, 25, Flash and all other
   later effects remain unavailable.
 - External three-Bot play attached to a human has no automatic whole-game
   deadline by default. Finite deadlines remain available for four-Bot stress
@@ -152,8 +155,8 @@ API and per-player View; cross-computer LAN validation remains deferred.
 13. Phase 5.3: TCP wait/synchronization stabilization and diagnostics
     (implemented).
 14. Phase 6A: representative cards 13, 07, 05, and 02 (implemented).
-15. Phase 6B: cards 17, 20, and 16 (paused).
-16. Phase 7: remaining cards and conflict tests.
+15. Phase 6B: cards 17, 20, and 16 (implemented).
+16. Phase 7A: remaining cards and conflict tests (paused).
 17. Phase 8: formal GUI.
 18. Phase 9: packaging, cross-computer LAN playtest, balancing, and polish.
 

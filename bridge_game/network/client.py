@@ -363,6 +363,10 @@ class NetworkClient:
                         if len(parts) != 2:
                             raise ValueError("05 需要輸入交換張數 1、2 或 3")
                         parameters["count"] = int(parts[1])
+                    elif number in {16, 20}:
+                        if len(parts) != 2:
+                            raise ValueError(f"{number:02d} 需要輸入目標 Player ID")
+                        parameters["target_player_id"] = parts[1]
                     action = ActionRequest(
                         request_id=request_id,
                         action_type=ActionType.USE_SKILL,
@@ -424,7 +428,11 @@ class NetworkClient:
                 card = hand[index]
                 action = ActionRequest(
                     request_id=request_id,
-                    action_type=ActionType.PLAY_CARD,
+                    action_type=(
+                        ActionType.REPLAY_CARD
+                        if view.get("pending_replay") is not None
+                        else ActionType.PLAY_CARD
+                    ),
                     parameters={"card": card},
                     expected_action_window=view["action_window"],
                 )

@@ -36,6 +36,15 @@ class SkillEngine:
         self.history_permissions = set()
         self.exchange_context = None
 
+    def set_disc_resolver(self, resolver):
+        """Install the authoritative DISC eligibility hook.
+
+        The hook is deliberately kept on the shared ``EffectResolver``.  The
+        GameEngine supplies the game-specific trigger checks, while this
+        object remains the sole owner of effect/card lifecycle state.
+        """
+        self.resolver.set_disc_resolver(resolver)
+
     @property
     def action_window(self):
         if not self.enabled:
@@ -161,6 +170,18 @@ class SkillEngine:
             return
         for effect in tuple(self.effects):
             if effect.resolution_status == "pending":
+                definition = self.pool.get(effect.instance_id).definition
+                if definition.is_trap:
+                    self._emit_private(
+                        effect.owner_player_id,
+                        "SKILL_EFFECT_ENDED",
+                        {
+                            "effect_id": effect.effect_id,
+                            "skill_id": effect.skill_id,
+                            "skill_number": definition.skill_number,
+                            "status": "expired",
+                        },
+                    )
                 effect.resolution_status = "expired"
             if effect.resolution_status in {"resolved", "cancelled", "expired"}:
                 if effect.instance_id in self.pool.active_ids():
@@ -299,13 +320,17 @@ class SkillEngine:
         )
         self._activation_sequence += 1
         self._effect_counter += 1
+        parameters = dict(parameters or {})
+        target_player_ids = tuple(parameters.get("target_player_ids", ()))
+        if not target_player_ids and parameters.get("target_player_id") is not None:
+            target_player_ids = (parameters["target_player_id"],)
         effect = ActiveEffect(
             effect_id=f"effect_{self._effect_counter}",
             instance_id=instance_id,
             skill_id=instance.skill_id,
             owner_player_id=player_id,
-            target_player_ids=tuple(parameters.get("target_player_ids", ())) if parameters else (),
-            parameters=dict(parameters or {}),
+            target_player_ids=target_player_ids,
+            parameters=parameters,
             activation_sequence=self._activation_sequence,
             activation_phase=window.phase,
             trigger_condition=instance.definition.trigger_condition,
@@ -359,19 +384,47 @@ class SkillEngine:
                 definition = self.pool.get(effect.instance_id).definition
                 event_type = "SKILL_EFFECT_RESOLVED" if result.success else "SKILL_EFFECT_ENDED"
                 if result.disc_consumed:
+                    disc_effect = next(
+                        (
+                            item for item in self.effects
+                            if item.effect_id == result.disc_effect_id
+                        ),
+                        None,
+                    )
+                    if disc_effect is not None:
+                        disc_effect.resolution_status = "cancelled"
+                        if disc_effect.instance_id in self.pool.active_ids():
+                            self.pool.return_active(disc_effect.instance_id)
+                    disc_definition = (
+                        self.pool.get(disc_effect.instance_id).definition
+                        if disc_effect is not None
+                        else None
+                    )
                     self._emit_public(
                         "SKILL_CANCELLED_BY_DISC",
                         {
                             "effect_id": result.effect_id,
                             "skill_id": effect.skill_id,
+                            "skill_number": definition.skill_number,
+                            "skill_name": definition.name,
                             "owner_player_id": effect.owner_player_id,
+                            "disc_effect_id": result.disc_effect_id,
+                            "disc_skill_id": disc_effect.skill_id if disc_effect else "skill_17",
+                            "disc_skill_number": disc_definition.skill_number if disc_definition else 17,
+                            "disc_skill_name": disc_definition.name if disc_definition else "光碟 DISC",
+                            "disc_owner_id": disc_effect.owner_player_id if disc_effect else None,
                         },
                     )
                 elif definition.is_trap and not result.success:
                     self._emit_private(
                         effect.owner_player_id,
                         event_type,
-                        {"effect_id": result.effect_id, "status": result.status},
+                        {
+                            "effect_id": result.effect_id,
+                            "status": result.status,
+                            "skill_id": effect.skill_id,
+                            "skill_number": definition.skill_number,
+                        },
                     )
                 else:
                     self._emit_public(
@@ -380,7 +433,10 @@ class SkillEngine:
                             "effect_id": result.effect_id,
                             "status": result.status,
                             "skill_id": effect.skill_id,
+                            "skill_number": definition.skill_number,
+                            "skill_name": definition.name,
                             "owner_player_id": effect.owner_player_id,
+                            "target_player_ids": list(effect.target_player_ids),
                         },
                     )
         self.pool.assert_conservation()
@@ -504,7 +560,12 @@ class SkillEngine:
                 for event in self.private_events.get(player_id, ())[-16:]
             ],
             "private_active_effects": [
-                effect.to_dict(include_private=True)
+                {
+                    **effect.to_dict(include_private=True),
+                    "skill_number": self.pool.get(effect.instance_id).skill_number,
+                    "name": self.pool.get(effect.instance_id).definition.name,
+                    "effect_summary": self.pool.get(effect.instance_id).definition.effect_summary,
+                }
                 for effect in self.effects
                 if effect.owner_player_id == player_id
                 and effect.resolution_status == "pending"

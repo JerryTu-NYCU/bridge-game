@@ -481,7 +481,21 @@ class GameServer:
     def _advance_game_flow(self):
         if self.engine is None or self.engine.phase != GamePhase.ROUND_SETTLEMENT:
             return
+        public_start = len(self.engine._public_events)
+        private_start = {
+            player_id: len(events)
+            for player_id, events in self.engine._private_events.items()
+        }
         result = self.engine.finish_round()
+        self._broadcast_events(
+            event for event in self.engine._public_events[public_start:]
+            if event.event_type != "ROUND_COMPLETED"
+        )
+        self._send_private_events(
+            event
+            for player_id, events in self.engine._private_events.items()
+            for event in events[private_start.get(player_id, 0):]
+        )
         self._broadcast(
             MessageType.EVENT,
             GameEvent(
@@ -491,7 +505,21 @@ class GameServer:
         )
         self._broadcast_views()
         if self.engine.is_finished:
+            public_start = len(self.engine._public_events)
+            private_start = {
+                player_id: len(events)
+                for player_id, events in self.engine._private_events.items()
+            }
             self.engine.complete_post_round()
+            self._broadcast_events(
+                event for event in self.engine._public_events[public_start:]
+                if event.event_type != "GAME_COMPLETED"
+            )
+            self._send_private_events(
+                event
+                for player_id, events in self.engine._private_events.items()
+                for event in events[private_start.get(player_id, 0):]
+            )
             self._broadcast(
                 MessageType.EVENT,
                 GameEvent(
@@ -682,7 +710,7 @@ def build_argument_parser():
     parser.add_argument(
         "--skills",
         action="store_true",
-        help="Enable the Phase 5 skill-card framework and secret selection",
+        help="Enable the Phase 6A/6B skill-card framework and secret selection",
     )
     parser.add_argument(
         "--debug",

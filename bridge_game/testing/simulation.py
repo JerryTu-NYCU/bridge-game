@@ -1,6 +1,7 @@
 """CLI and helpers for real-TCP bot games and stress runs."""
 
 import argparse
+from collections import defaultdict
 from dataclasses import dataclass, field
 import random
 import threading
@@ -20,6 +21,65 @@ class SimulationGameResult:
     errors: list[str] = field(default_factory=list)
     timed_out: bool = False
     final_results_match: bool = False
+    skill_stats: dict = field(default_factory=dict)
+
+
+def _skill_number(event):
+    number = event.get("skill_number")
+    if number is not None:
+        return int(number)
+    skill_id = str(event.get("skill_id", ""))
+    suffix = skill_id.rsplit("_", 1)[-1]
+    return int(suffix) if suffix.isdigit() else None
+
+
+def _collect_skill_stats(results):
+    stats = defaultdict(lambda: {
+        "used": 0,
+        "resolved": 0,
+        "natural_failed": 0,
+        "disc_cancelled": 0,
+    })
+    seen = {
+        "used": set(),
+        "resolved": set(),
+        "natural_failed": set(),
+        "disc_cancelled": set(),
+    }
+
+    for result in results:
+        for event in result.skill_activations:
+            number = _skill_number(event)
+            key = event.get("effect_id") or (
+                event.get("instance_id"),
+                event.get("activation_sequence"),
+            )
+            if number is not None and key not in seen["used"]:
+                seen["used"].add(key)
+                stats[number]["used"] += 1
+        for event in result.skill_resolutions:
+            number = _skill_number(event)
+            key = event.get("effect_id")
+            if number is not None and key not in seen["resolved"]:
+                seen["resolved"].add(key)
+                stats[number]["resolved"] += 1
+        for event in result.skill_failures:
+            number = _skill_number(event)
+            key = event.get("effect_id")
+            if number is not None and key not in seen["natural_failed"]:
+                seen["natural_failed"].add(key)
+                stats[number]["natural_failed"] += 1
+        for event in result.skill_cancellations:
+            target_number = _skill_number(event)
+            key = (event.get("effect_id"), event.get("disc_effect_id"))
+            if key in seen["disc_cancelled"]:
+                continue
+            seen["disc_cancelled"].add(key)
+            if target_number is not None:
+                stats[target_number]["disc_cancelled"] += 1
+            disc_number = event.get("disc_skill_number", 17)
+            stats[int(disc_number)]["disc_cancelled"] += 1
+    return {number: dict(values) for number, values in stats.items()}
 
 
 def run_bot_game(
@@ -100,6 +160,7 @@ def run_bot_game(
             final_results_match=bool(final_results)
             and len(final_results) == 4
             and all(result == final_results[0] for result in final_results),
+            skill_stats=_collect_skill_stats(results),
         )
     finally:
         server.stop()
@@ -177,6 +238,12 @@ def _print_game_report(report):
     )
     for error in report.errors:
         print(f"  error: {error}")
+    if report.skill_stats:
+        print("  skills: " + "; ".join(
+            f"#{number:02d} used={values['used']} resolved={values['resolved']} "
+            f"natural_failed={values['natural_failed']} disc_cancelled={values['disc_cancelled']}"
+            for number, values in sorted(report.skill_stats.items())
+        ))
 
 
 def build_argument_parser():
@@ -199,7 +266,7 @@ def build_argument_parser():
     parser.add_argument(
         "--skills",
         action="store_true",
-        help="Enable the Phase 5 framework (individual effects remain unavailable)",
+        help="Enable the Phase 6A/6B implemented skill effects",
     )
     return parser
 
@@ -254,6 +321,15 @@ def main(argv=None):
         f"timeouts={sum(report.timed_out for report in reports)} "
         f"elapsed={elapsed:.2f}s"
     )
+    all_numbers = sorted({number for report in reports for number in report.skill_stats})
+    if all_numbers:
+        print("Skill summary: " + "; ".join(
+            f"#{number:02d} used={sum(report.skill_stats.get(number, {}).get('used', 0) for report in reports)} "
+            f"resolved={sum(report.skill_stats.get(number, {}).get('resolved', 0) for report in reports)} "
+            f"natural_failed={sum(report.skill_stats.get(number, {}).get('natural_failed', 0) for report in reports)} "
+            f"disc_cancelled={sum(report.skill_stats.get(number, {}).get('disc_cancelled', 0) for report in reports)}"
+            for number in all_numbers
+        ))
     return 0 if failed == 0 else 1
 
 

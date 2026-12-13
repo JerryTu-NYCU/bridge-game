@@ -75,6 +75,26 @@ class BotPolicy:
                 elif chosen.get("skill_number") == 5:
                     counts = skill_window.get("allowed_counts", (1,))
                     parameters["count"] = self.random.choice(tuple(counts))
+                elif chosen.get("skill_number") == 20:
+                    targets = skill_window.get("allowed_targets_20", ())
+                    if not targets:
+                        return self._request(
+                            ActionType.SKIP_SKILL,
+                            {"window_id": view.get("action_window")},
+                            view,
+                            include_state_revision=False,
+                        )
+                    parameters["target_player_id"] = self.random.choice(targets)["player_id"]
+                elif chosen.get("skill_number") == 16:
+                    targets = skill_window.get("allowed_targets_16", ())
+                    if not targets:
+                        return self._request(
+                            ActionType.SKIP_SKILL,
+                            {"window_id": view.get("action_window")},
+                            view,
+                            include_state_revision=False,
+                        )
+                    parameters["target_player_id"] = self.random.choice(targets)["player_id"]
                 return self._request(
                     ActionType.USE_SKILL,
                     {
@@ -107,7 +127,7 @@ class BotPolicy:
                 return None
             card = self.random.choice(legal_cards)
             return self._request(
-                ActionType.PLAY_CARD,
+                ActionType.REPLAY_CARD if view.get("pending_replay") is not None else ActionType.PLAY_CARD,
                 {"card": card},
                 view,
             )

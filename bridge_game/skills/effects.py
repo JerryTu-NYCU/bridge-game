@@ -47,6 +47,7 @@ class EffectResolution:
     success: bool
     reason: str | None = None
     disc_consumed: bool = False
+    disc_effect_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -93,9 +94,20 @@ class EffectResolver:
                 effect.resolution_status == "resolved",
                 "Effect is no longer pending",
             )
-        if self._disc_resolver is not None and self._disc_resolver(effect, event, context):
+        disc = None
+        if self._disc_resolver is not None:
+            disc = self._disc_resolver(effect, event, context)
+        if disc:
+            disc_effect_id = getattr(disc, "effect_id", None)
             effect.resolution_status = "cancelled"
-            return EffectResolution(effect.effect_id, "cancelled", False, "Cancelled by DISC", True)
+            return EffectResolution(
+                effect.effect_id,
+                "cancelled",
+                False,
+                "Cancelled by DISC",
+                True,
+                disc_effect_id,
+            )
         handler = self._handlers.get(effect.skill_id)
         if handler is None:
             raise ValueError(f"Skill effect is not implemented: {effect.skill_id}")
