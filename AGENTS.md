@@ -9,7 +9,7 @@ features are separate phases and must not be implemented prematurely.
 
 ## Current Development Phase
 
-Phase 0, Phase 1A, Phase 1B, Phase 1C, Phase 2, Phase 3, Phase 4A, Phase 4B, Phase 4C, and Phase 5 are implemented. Phase 5.1 is the current cleanup and stabilization phase; Phase 6 is paused until it is explicitly resumed:
+Phase 0, Phase 1A, Phase 1B, Phase 1C, Phase 2, Phase 3, Phase 4A, Phase 4B, Phase 4C, Phase 5, Phase 5.1, and Phase 5.2 are implemented. Phase 5.2 is the current Terminal UI stabilization phase; Phase 6 is paused until it is explicitly resumed:
 
 - Phase 0: repository baseline, requirements/runtime check, and documentation.
 - Phase 1A: deal reset, 52-card integrity checks, injectable randomness, and
@@ -45,6 +45,10 @@ Phase 0, Phase 1A, Phase 1B, Phase 1C, Phase 2, Phase 3, Phase 4A, Phase 4B, Pha
   score-modifier boundaries, Terminal/Bot support, and regression tests.
 - Phase 5.1: low-risk cleanup, documentation alignment, Terminal input
   regression checks, repository hygiene, and full localhost TCP validation.
+- Phase 5.2: restored overhead square-table Network Terminal presentation,
+  relative player perspective, fixed refresh, completed-trick visibility,
+  recent events, formatted skill selection, and TCP wait/synchronization
+  stabilization. No individual skill effects.
   Do not implement individual skill effects in this phase.
 
 Current boundaries:
@@ -66,8 +70,15 @@ Current boundaries:
   cannot invoke them as ordinary actions.
 - Phase 5 is opt-in through `skills_enabled` or the `--skills` development
   switch. The default game remains the original no-skill game.
-- Phase 5.1 must not begin Phase 6 work. Individual skill effects remain
+- Phase 5.1/5.2 must not begin Phase 6 work. Individual skill effects remain
   unavailable at 0/25 until Phase 6 is explicitly resumed.
+- External three-Bot play attached to a human has no automatic whole-game
+  deadline by default. Finite deadlines remain available for four-Bot stress
+  tests. A rejected Action must be followed by an authorized PlayerView
+  refresh before a client retries; this does not remove server validation.
+- Optional `--debug` diagnostics may report the first observed connection
+  close, reason, player/session, and non-secret game context. Diagnostics must
+  never include another player's private hand or skill cards.
 
 ## Architecture Principle
 
@@ -130,11 +141,13 @@ API and per-player View; cross-computer LAN validation remains deferred.
 9. Phase 4C: Network Terminal square-table Renderer (implemented).
 10. Phase 5: Skill Engine, skill lifecycle, and event system (framework
     implemented; individual effects remain unavailable).
-11. Phase 5.1: cleanup and stabilization (current; no individual effects).
-12. Phase 6: representative cards 13, 07, 05, 02, 17, 20, 16 (paused).
-13. Phase 7: remaining cards and conflict tests.
-14. Phase 8: formal GUI.
-15. Phase 9: packaging, cross-computer LAN playtest, balancing, and polish.
+11. Phase 5.1: cleanup and stabilization (implemented; no individual effects).
+12. Phase 5.2: Terminal UI restoration, TCP wait/synchronization
+    stabilization, and diagnostics (current; no individual effects).
+13. Phase 6: representative cards 13, 07, 05, 02, 17, 20, 16 (paused).
+14. Phase 7: remaining cards and conflict tests.
+15. Phase 8: formal GUI.
+16. Phase 9: packaging, cross-computer LAN playtest, balancing, and polish.
 
 Do not implement later phases prematurely. V4.1 rules marked as pending
 confirmation must remain pending; do not silently turn recommendations into

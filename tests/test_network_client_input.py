@@ -78,3 +78,24 @@ def test_rejected_server_action_clears_prompt_window_for_retry():
 
     assert client._prompt_window is None
     assert retries == [play_view()]
+
+
+def test_view_refresh_is_deferred_while_player_is_typing(capsys):
+    client = NetworkClient(name="P1")
+    client._input_active = True
+
+    client._print_view(play_view())
+
+    assert capsys.readouterr().out == ""
+
+
+def test_prompt_window_prevents_duplicate_action_threads(monkeypatch):
+    client = NetworkClient(name="P1")
+    client.player_id = "P1"
+    client._prompt_window = play_view()["action_window"]
+    started = []
+    monkeypatch.setattr(client, "_prompt_for_view", lambda view: started.append(view))
+
+    client._maybe_prompt(play_view())
+
+    assert started == []

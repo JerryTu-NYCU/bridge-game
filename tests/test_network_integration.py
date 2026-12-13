@@ -122,6 +122,9 @@ def test_four_network_clients_complete_four_rounds_without_client_side_completio
         forged_result = p1.wait_for_type("ACTION_RESULT", timeout=5)
         assert forged_result["payload"]["error_code"] == "ACTOR_MISMATCH"
         assert server.engine.state_revision == revision_before_forgery
+        refreshed = p1.wait_for_type("PLAYER_VIEW", timeout=5)
+        assert refreshed["payload"]["state_revision"] == revision_before_forgery
+        assert refreshed["payload"]["action_window"] == server.engine.action_window
 
         def sync_after_action(previous_revision, request_id, actor):
             deadline = time.monotonic() + 5

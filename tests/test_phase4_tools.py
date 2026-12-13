@@ -1,5 +1,6 @@
 import random
 import socket
+import threading
 
 import pytest
 
@@ -155,6 +156,64 @@ def test_three_bots_plus_a_programmatic_normal_client_complete_a_real_tcp_game()
         assert all(client.result.completed for client in clients)
         assert all(len(client.result.round_results) == 4 for client in clients)
         assert all(client.result.trick_count == 52 for client in clients)
+    finally:
+        for client in clients:
+            client.stop()
+        for thread in threads:
+            thread.join(timeout=1)
+        server.stop()
+
+
+def test_slow_human_proxy_and_three_bots_keep_tcp_game_alive_in_skill_mode():
+    """A human-like delay is an input wait, not a connection timeout."""
+    from bridge_game.network.client import NetworkClient
+    from bridge_game.network.server import GameServer
+    from bridge_game.testing.bot_client import BotClient
+
+    try:
+        server = GameServer(
+            host="127.0.0.1",
+            port=0,
+            random_source=random.Random(612),
+            skills_enabled=True,
+        )
+        server.start()
+    except OSError as error:
+        pytest.skip(f"TCP sockets are unavailable in this environment: {error}")
+
+    clients = [
+        BotClient(
+            name="Slow-Human-Proxy",
+            client=NetworkClient(port=server.port, name="Slow-Human-Proxy"),
+            seed=6120,
+            action_delay=0.2,
+        ),
+        *[
+            BotClient(
+                port=server.port,
+                name=f"Bot-{index}",
+                seed=6121 + index,
+            )
+            for index in range(3)
+        ],
+    ]
+    threads = [
+        threading.Thread(
+            target=client.run,
+            kwargs={"timeout": None},
+            daemon=True,
+        )
+        for client in clients
+    ]
+    try:
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=25)
+        assert all(not thread.is_alive() for thread in threads)
+        assert all(client.result.completed for client in clients)
+        assert all(client.result.error is None for client in clients)
+        assert all(len(client.result.round_results) == 4 for client in clients)
     finally:
         for client in clients:
             client.stop()

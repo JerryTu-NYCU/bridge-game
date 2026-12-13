@@ -35,6 +35,7 @@ class PlayerView:
     contract: dict | None
     bidding_history: tuple
     current_trick: dict | None
+    last_completed_trick: dict | None
     completed_tricks: tuple
     own_hand: tuple
     other_hand_counts: dict
@@ -76,6 +77,7 @@ class PlayerView:
             "contract": self.contract,
             "bidding_history": list(self.bidding_history),
             "current_trick": self.current_trick,
+            "last_completed_trick": self.last_completed_trick,
             "completed_tricks": list(self.completed_tricks),
             "own_hand": list(self.own_hand),
             "other_hand_counts": dict(self.other_hand_counts),
@@ -187,6 +189,7 @@ def build_player_view(engine, player_id, include_events=False):
             )
 
     current_trick = None
+    last_completed_trick = None
     completed_tricks = ()
     trick_number = 0
     if current_round is not None:
@@ -200,6 +203,18 @@ def build_player_view(engine, player_id, include_events=False):
                 for item, card in trick.plays
             ],
         }
+        if current_round.completed_tricks:
+            trick = current_round.completed_tricks[-1]
+            last_completed_trick = {
+                "trick_number": len(current_round.completed_tricks),
+                "leader_id": trick.leader.player_id,
+                "lead_suit": suit_to_value(trick.lead_suit),
+                "plays": [
+                    {"player_id": item.player_id, "card": card_to_dict(card)}
+                    for item, card in trick.plays
+                ],
+                "winner_id": trick.winner().player_id,
+            }
         completed_tricks = tuple(
             {
                 "trick_number": index,
@@ -252,6 +267,7 @@ def build_player_view(engine, player_id, include_events=False):
         contract=contract,
         bidding_history=bidding_history,
         current_trick=current_trick,
+        last_completed_trick=last_completed_trick,
         completed_tricks=completed_tricks,
         own_hand=own_hand,
         other_hand_counts=other_hand_counts,

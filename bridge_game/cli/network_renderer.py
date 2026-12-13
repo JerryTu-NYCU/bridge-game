@@ -1,363 +1,381 @@
-"""Read-only square-table renderer for a serialized network ``PlayerView``.
+"""Read-only overhead table renderer for a serialized ``PlayerView``.
 
-This module deliberately does not import or receive domain objects.  A network
-client may render only the whitelisted projection sent by the server.  The
-renderer therefore never calculates legality, trick winners, scores, teams, or
-state transitions; it only formats fields already present in the view.
+The layout intentionally follows the original single-player terminal table:
+four players surround one central trick, while only the local hand is shown.
 """
 
 from bridge_game.cli.table_renderer import center_text, display_width
 
 
-SEAT_ORDER = ("north", "west", "east", "south")
-SEAT_LABELS = {
-    "north": "NORTH",
-    "west": "WEST",
-    "east": "EAST",
-    "south": "SOUTH",
-}
-SUIT_SYMBOLS = {
-    "clubs": "♣",
-    "diamonds": "♦",
-    "hearts": "♥",
-    "spades": "♠",
-}
-RANK_SYMBOLS = {
-    11: "J",
-    12: "Q",
-    13: "K",
-    14: "A",
+ABSOLUTE_SEATS = ("north", "east", "south", "west")
+RELATIVE_SEATS = ("north", "west", "east", "south")
+SUIT_ORDER = ("clubs", "diamonds", "hearts", "spades")
+SUIT_SYMBOLS = {"clubs": "♣", "diamonds": "♦", "hearts": "♥", "spades": "♠"}
+SUIT_NAMES = {"clubs": "梅花", "diamonds": "方塊", "hearts": "紅心", "spades": "黑桃"}
+RANK_SYMBOLS = {11: "J", 12: "Q", 13: "K", 14: "A"}
+PHASE_NAMES = {
+    "bidding": "叫牌",
+    "skill_selection": "選擇功能牌",
+    "skill_activation": "使用功能牌",
+    "player_turn": "出牌",
+    "trick_end": "墩結算",
+    "round_settlement": "輪末結算",
+    "post_round": "輪末處理",
+    "game_end": "遊戲結束",
 }
 
 
 class NetworkTableRenderer:
-    """Render one player's public/private ``PlayerView`` as a square table."""
+    """Format only authorized PlayerView data; never calculate game rules."""
 
     TABLE_WIDTH = 78
-    SIDE_WIDTH = 24
-    CENTER_WIDTH = 30
+    SIDE_WIDTH = 18
+    CENTER_WIDTH = 38
+    CARD_BACK = "[##]"
+    EMPTY_CARD = "[  ]"
 
-    def render(self, view):
-        """Return a presentation-only rendering of a serialized PlayerView."""
-        players_by_seat = self._players_by_seat(view)
-        teams_by_id = {
-            str(team.get("team_id")): team
-            for team in view.get("teams", [])
-        }
-        current_player_id = view.get("current_player_id")
-        own_player_id = view.get("player_id")
-
+    def render(self, view, events=()):
+        players = self._relative_players(view)
+        teams = {str(item.get("team_id")): item for item in view.get("teams", ())}
         lines = [
             self._header(view),
-            self._status_line(view, players_by_seat),
-            self._score_line(view, teams_by_id),
+            self._game_info(view),
+            self._bid_info(view),
+            self._team_info(view, teams),
+            "",
+            *self._table(view, players, teams),
+            "",
+            self._hand_section(view),
+            *self._skill_section(view),
+            *self._public_section(view),
+            *self._round_result_section(view),
+            *self._event_section(view, events),
+            "",
+            self._prompt(view),
         ]
-        lines.extend(self._skill_lines(view))
-        lines.append("")
-
-        north = players_by_seat.get("north")
-        south = players_by_seat.get("south")
-        west = players_by_seat.get("west")
-        east = players_by_seat.get("east")
-        trick_cards = self._trick_cards(view)
-
-        lines.extend(
-            [
-                center_text(
-                    self._player_summary(
-                        "north", north, view, current_player_id, own_player_id,
-                        teams_by_id,
-                    ),
-                    self.TABLE_WIDTH,
-                ),
-                center_text(
-                    self._player_detail("north", north, trick_cards),
-                    self.TABLE_WIDTH,
-                ),
-                "",
-            ]
-        )
-
-        side_summary = self._side_line(
-            west,
-            east,
-            view,
-            current_player_id,
-            own_player_id,
-            teams_by_id,
-        )
-        side_detail = self._side_line(
-            self._player_detail("west", west, trick_cards),
-            self._player_detail("east", east, trick_cards),
-            view,
-            current_player_id,
-            own_player_id,
-            teams_by_id,
-            details=True,
-        )
-        lines.extend(side_summary)
-        lines.extend(side_detail)
-        lines.extend(
-            [
-                "",
-                center_text(
-                    self._player_summary(
-                        "south", south, view, current_player_id, own_player_id,
-                        teams_by_id,
-                    ),
-                    self.TABLE_WIDTH,
-                ),
-                center_text(
-                    self._player_detail("south", south, trick_cards),
-                    self.TABLE_WIDTH,
-                ),
-                "",
-                center_text("CURRENT TRICK", self.TABLE_WIDTH),
-            ]
-        )
-        lines.extend(self._current_trick_lines(view, trick_cards))
-        lines.extend(
-            [
-                "",
-                self._hand_header(view),
-                self._hand_line(view),
-                "* = legal card | [skill cards/private effects: reserved]",
-                "",
-                "=" * self.TABLE_WIDTH,
-            ]
-        )
         return "\n".join(lines)
 
     def _header(self, view):
-        contract = self._contract_text(view.get("contract"))
-        left = (
-            f"ROUND {view.get('round_number', '-')} / 4 | "
-            f"TRICK {view.get('trick_number', '-')} / 13"
+        return self._header_line(
+            f"第 {view.get('round_number', '-')} 輪 / 4  |  "
+            f"第 {view.get('trick_number', '-')} 墩 / 13  |  你在下方"
         )
-        right = f"PHASE: {str(view.get('current_phase', '-')).upper()} | {contract}"
-        return "=" * self.TABLE_WIDTH + "\n" + f" {left} | {right} " + "\n" + "=" * self.TABLE_WIDTH
 
-    def _status_line(self, view, players_by_seat):
-        current_id = view.get("current_player_id")
-        current = next(
-            (
-                player
-                for player in players_by_seat.values()
-                if player and player.get("player_id") == current_id
-            ),
-            None,
-        )
-        current_name = current.get("name", current_id) if current else "-"
+    def _game_info(self, view):
         contract = view.get("contract") or {}
-        trump = self._trump_text(contract.get("trump"))
+        trick = self._displayed_trick(view)
+        lead = self._trump_text(trick.get("lead_suit")) if trick else "-"
+        phase = PHASE_NAMES.get(str(view.get("current_phase", "")), "等待")
         return (
-            f"TURN: {current_name} | YOU: {view.get('player_id')} "
-            f"SEAT={view.get('seat_id')} TEAM={view.get('team_id')} | "
-            f"TRUMP: {trump}"
+            f"遊戲：{phase:<6}  合約：{self._contract_text(contract):<8}  "
+            f"王牌：{self._trump_text(contract.get('trump')):<3}  首引：{lead:<3}"
         )
 
-    def _skill_lines(self, view):
+    def _bid_info(self, view):
+        history = view.get("bidding_history", ())
+        if not history:
+            return "叫牌：尚未開始"
+        entries = []
+        for item in history[-8:]:
+            bid = item.get("bid")
+            text = "Pass" if bid is None else self._bid_text(bid)
+            entries.append(f"{self._name(view, item.get('player_id'))}:{text}")
+        return "叫牌：" + "  ".join(entries)
+
+    @staticmethod
+    def _team_info(view, teams):
+        scores = view.get("team_scores", {})
+        tricks = view.get("team_trick_counts", {})
+        parts = [
+            f"{item.get('name', item.get('team_id'))} "
+            f"{scores.get(item.get('team_id'), 0)}分 / "
+            f"{tricks.get(item.get('team_id'), 0)}墩"
+            for item in teams.values()
+        ]
+        return "隊伍：" + ("    ".join(parts) if parts else "-")
+
+    def _relative_players(self, view):
+        by_seat = {
+            str(item.get("seat_id", "")).lower(): item
+            for item in view.get("players", ())
+            if item.get("seat_id") is not None
+        }
+        own = str(view.get("seat_id", "")).lower()
+        own = own if own in ABSOLUTE_SEATS else "south"
+        index = ABSOLUTE_SEATS.index(own)
+        offsets = {
+            "south": index,
+            "north": (index + 2) % 4,
+            "west": (index + 3) % 4,
+            "east": (index + 1) % 4,
+        }
+        return {relative: by_seat.get(ABSOLUTE_SEATS[offset]) for relative, offset in offsets.items()}
+
+    def _table(self, view, players, teams):
+        north = self._player_line("north", players["north"], view, teams)
+        south = self._player_line("south", players["south"], view, teams)
+        cards = self._played_cards(view)
+        positions = {
+            seat: cards.get((players[seat] or {}).get("player_id"), self.EMPTY_CARD)
+            for seat in RELATIVE_SEATS
+        }
+        center = self._center_lines(positions, view)
+        west_rows = self._side_block("west", players["west"], view, teams)
+        east_rows = self._side_block("east", players["east"], view, teams)
+        lines = [center_text(north, self.TABLE_WIDTH), ""]
+        for index in range(len(center)):
+            lines.append(
+                self._pad(west_rows[index], self.SIDE_WIDTH)
+                + center_text(center[index], self.CENTER_WIDTH)
+                + self._pad(east_rows[index], self.SIDE_WIDTH, "right")
+            )
+        lines.extend(["", center_text(south, self.TABLE_WIDTH)])
+        return lines
+
+    def _center_lines(self, positions, view):
+        title = "上一墩結果" if self._is_completed_display(view) else "目前牌桌"
+        winner = ""
+        completed = view.get("last_completed_trick") or {}
+        if self._is_completed_display(view):
+            winner = f"  勝者：{self._name(view, completed.get('winner_id'))}"
+        border = "┌" + "─" * 34 + "┐"
+        bottom = "└" + "─" * 34 + "┘"
+        return [
+            border,
+            f"│{center_text(f'{title}{winner}', 34)}│",
+            f"│{center_text('上 ' + positions['north'], 34)}│",
+            f"│{center_text('左 ' + positions['west'] + '    右 ' + positions['east'], 34)}│",
+            f"│{center_text('下 ' + positions['south'], 34)}│",
+            bottom,
+        ]
+
+    def _player_line(self, relative, player, view, teams):
+        label = relative.upper()
+        if player is None:
+            return f"[{label}] -- 空位 --"
+        player_id = player.get("player_id")
+        team_id = player.get("team_id", "-")
+        team = teams.get(str(team_id), {})
+        score = view.get("scores", {}).get(player_id, player.get("score", 0))
+        marker = " ◀ 目前行動" if player_id == view.get("current_player_id") else ""
+        you = " 你" if player_id == view.get("player_id") else ""
+        return (
+            f"[{label}] {player.get('name', player_id)}{you}{marker} "
+            f"座位:{str(player.get('seat_id', '-')).upper()} "
+            f"隊伍:{team.get('name', team_id)} 手牌:{player.get('hand_count', '?')} 分數:{score}"
+        )
+
+    def _side_block(self, relative, player, view, teams):
+        if player is None:
+            return [f"[{relative.upper()}] 空位", "", "", "", "", ""]
+        player_id = player.get("player_id")
+        team_id = player.get("team_id", "-")
+        team = teams.get(str(team_id), {})
+        team_name = str(team_id)
+        turn = " ◀" if player_id == view.get("current_player_id") else ""
+        return [
+            f"[{relative.upper()}] {player.get('name', player_id)}{turn}",
+            f"座位:{str(player.get('seat_id', '-')).upper()}",
+            f"隊:{team_name}",
+            f"手牌:{player.get('hand_count', '?')}",
+            f"分數:{view.get('scores', {}).get(player_id, player.get('score', 0))}",
+            "",
+        ]
+
+    def _hand_section(self, view):
+        cards = list(view.get("own_hand", ()))
+        legal = {self._card_key(card) for card in view.get("legal_cards", ())}
+        if not cards:
+            return "你的手牌\n（無手牌）"
+        # Preserve the server-provided order inside each suit.  This keeps a
+        # future server-controlled display order authoritative while making
+        # the normal hand easy to scan by suit.
+        groups = {suit: [] for suit in SUIT_ORDER}
+        other = []
+        for index, card in enumerate(cards, 1):
+            suit = str(card.get("suit", "")).lower()
+            item = (index, card, "*" if self._card_key(card) in legal else "-")
+            (groups[suit] if suit in groups else other).append(item)
+        lines = ["你的手牌（* = 合法出牌）"]
+        for suit in SUIT_ORDER:
+            if groups[suit]:
+                lines.append(self._hand_row(SUIT_NAMES[suit], groups[suit]))
+        if other:
+            lines.append(self._hand_row("其他", other))
+        return "\n".join(lines)
+
+    def _hand_row(self, suit_name, cards):
+        faces = "  ".join(f"[{self.card_text(card)}]" for _, card, _ in cards)
+        numbers = "  ".join(f" {index:^4} " for index, _, _ in cards)
+        marks = "  ".join(f" {marker:^4} " for _, _, marker in cards)
+        return f"{suit_name:<3}  {faces}\n     {numbers}\n     {marks}"
+
+    def _skill_section(self, view):
         if not view.get("skills_enabled"):
-            return []
-        lines = []
-        reward = view.get("skill_reward")
-        if reward is not None:
-            lines.append(
-                f"PUBLIC REWARD: {reward.get('name')} "
-                f"({reward.get('instance_id')})"
-            )
-        candidates = view.get("skill_candidates", [])
-        if candidates:
-            labels = " | ".join(
-                f"{index}:{item.get('name')}"
-                for index, item in enumerate(candidates, start=1)
-            )
-            lines.append(f"PRIVATE SKILL CANDIDATES: {labels}")
-        hand = view.get("skill_hand", [])
+            return ["", "功能牌：未啟用（使用 --skills 啟動技能框架）"]
+        lines = ["", "你的功能牌（本階段效果尚未開放）"]
+        hand = view.get("skill_hand", ())
         if hand:
-            lines.append(
-                "YOUR SKILL HAND: "
-                + " | ".join(
-                    f"{item.get('instance_id')} {item.get('name')}"
-                    for item in hand
-                )
+            lines.extend(
+                f"  #{item.get('skill_number', '?')} {item.get('name', '?')}  強度 {item.get('strength', '?')}"
+                for item in hand
             )
-        selected = view.get("skill_selected_instance_id")
-        if selected:
-            lines.append(f"SKILL SELECTION COMPLETE: {selected}")
-        window = view.get("skill_window") or {}
-        if window.get("phase") == "SKILL_SELECTION":
+        else:
+            lines.append("  （目前沒有持有的功能牌）")
+        candidates = view.get("skill_candidates", ())
+        if candidates:
+            lines.extend(["", "本輪三選一："])
+            for index, item in enumerate(candidates, 1):
+                description = self._skill_description(item)
+                lines.append(
+                    f"  {index}. #{item.get('skill_number', '?')} {item.get('name', '?')} "
+                    f"強度 {item.get('strength', '?')}｜{description}"
+                )
+            window = view.get("skill_window") or {}
             if window.get("submitted_by_me"):
                 lines.append(
-                    "SKILL SELECTION: submitted; waiting for "
-                    f"other players ({window.get('submitted_count')}/"
-                    f"{window.get('participant_count')})"
+                    f"  已選擇，等待其他玩家（{window.get('submitted_count', 0)}/"
+                    f"{window.get('participant_count', 4)}）"
                 )
             else:
-                lines.append("SKILL SELECTION: choose one private candidate")
-        elif window:
+                lines.append("  請輸入 1、2 或 3 選擇功能牌")
+        return lines
+
+    def _public_section(self, view):
+        lines = ["", "公開功能牌資訊"]
+        reward = view.get("skill_reward")
+        effects = view.get("public_skill_effects", ())
+        if reward:
+            lines.append(f"  合約獎勵：#{reward.get('skill_number', '?')} {reward.get('name', '?')}")
+        else:
+            lines.append("  合約獎勵：無")
+        if effects:
+            lines.append(f"  公開效果：{len(effects)} 項（效果尚未開放）")
+        return lines
+
+    def _round_result_section(self, view):
+        result = view.get("round_result")
+        if not result:
+            return []
+        lines = ["", f"第 {result.get('round_number', view.get('round_number', '-'))} 輪結算"]
+        contract = result.get("contract") or {}
+        lines.append(
+            f"  合約：{contract.get('bid_level', contract.get('level', '?'))} "
+            f"{self._trump_text(contract.get('trump'))}  "
+            f"{'成功' if result.get('contract_met') else '未達成'}"
+        )
+        counts = result.get("player_trick_counts", {})
+        scores = result.get("player_round_scores", {})
+        for player in view.get("players", ()):
+            player_id = player.get("player_id")
             lines.append(
-                f"SKILL WINDOW: {window.get('phase')} "
-                f"actions={','.join(view.get('skill_actions', ())) or 'none'}"
+                f"  {player.get('name', player_id)}：{counts.get(player_id, 0)} 墩，"
+                f"本輪 {scores.get(player_id, 0)} 分"
             )
         return lines
 
-    def _score_line(self, view, teams_by_id):
-        individual = ", ".join(
-            f"{player.get('name', player.get('player_id'))}="
-            f"{view.get('scores', {}).get(player.get('player_id'), player.get('score', 0))}"
-            for player in view.get("players", [])
-        ) or "-"
-        team_scores = ", ".join(
-            f"{team.get('name', team.get('team_id'))}="
-            f"{view.get('team_scores', {}).get(team.get('team_id'), 0)}"
-            for team in teams_by_id.values()
-        ) or "-"
-        return f"PLAYER SCORE: {individual} | TEAM SCORE: {team_scores}"
+    def _event_section(self, view, events):
+        if not events:
+            return ["", "最近事件：無"]
+        lines = ["", "最近事件"]
+        for event in list(events)[-5:]:
+            event_type = event if isinstance(event, str) else event.get("event_type", "事件")
+            payload = {} if isinstance(event, str) else event.get("payload", {})
+            if event_type == "TRICK_COMPLETED":
+                text = f"本墩勝者：{self._name(view, payload.get('winner_id'))}"
+            elif event_type == "CARD_PLAYED":
+                text = f"{self._name(view, payload.get('player_id'))} 出牌"
+            elif event_type == "ROUND_COMPLETED":
+                text = "本輪結算完成"
+            else:
+                text = str(event_type)
+            lines.append(f"  {text}")
+        return lines
+
+    def _prompt(self, view):
+        phase = view.get("current_phase")
+        if phase == "skill_selection":
+            return "操作：輸入候選功能牌編號"
+        if phase == "bidding":
+            return "操作：輸入叫牌（例如 1 clubs）或 Pass"
+        if view.get("current_player_id") == view.get("player_id"):
+            return "操作：輸入手牌下方的編號出牌"
+        return f"等待：{self._name(view, view.get('current_player_id'))} 行動"
 
     @staticmethod
-    def _players_by_seat(view):
-        """Index by serialized Seat ID, never by Player ID or list position."""
-        return {
-            str(player.get("seat_id", "")).lower(): player
-            for player in view.get("players", [])
-            if player.get("seat_id") is not None
+    def _skill_description(item):
+        trigger = item.get("trigger_condition")
+        translations = {
+            "next bid turn": "下一位叫牌前",
+            "before target play": "目標出牌前",
+            "immediately": "立即",
+            "after all secret choices": "秘密選牌完成後",
+            "contract established": "合約成立後",
+            "next trick start": "下一墩開始時",
+            "before trick resolve": "本墩結算前",
+            "trick end": "本墩結束時",
+            "round ends": "本輪結束時",
         }
+        return f"觸發：{translations.get(trigger, trigger)}" if trigger else "效果說明待補"
 
-    def _player_summary(
-        self,
-        seat,
-        player,
-        view,
-        current_player_id,
-        own_player_id,
-        teams_by_id,
-    ):
-        if player is None:
-            return f"[{SEAT_LABELS[seat]}] -- empty --"
-        marker = " ▶ TURN" if player.get("player_id") == current_player_id else ""
-        you = " YOU" if player.get("player_id") == own_player_id else ""
-        team_id = player.get("team_id", "-")
-        team = teams_by_id.get(str(team_id), {})
-        team_name = team.get("name", team_id)
-        score = view.get("scores", {}).get(
-            player.get("player_id"), player.get("score", 0)
-        )
-        return (
-            f"[{SEAT_LABELS[seat]}] {player.get('name', player.get('player_id', '-'))}"
-            f"{you}{marker} | TEAM {team_name} ({team_id}) | "
-            f"HAND {player.get('hand_count', '?')} | SCORE {score}"
-        )
+    @staticmethod
+    def _is_completed_display(view):
+        current = view.get("current_trick") or {}
+        return bool(view.get("last_completed_trick") and not current.get("plays")) or len(current.get("plays", ())) == 4
 
-    def _player_detail(self, seat, player, trick_cards):
-        if player is None:
-            return f"{SEAT_LABELS[seat]}: --"
-        card = trick_cards.get(player.get("player_id"), "--")
-        return f"{SEAT_LABELS[seat]} played: {card}"
-
-    def _side_line(
-        self,
-        left,
-        right,
-        view,
-        current_player_id,
-        own_player_id,
-        teams_by_id,
-        details=False,
-    ):
-        if details:
-            left_text = str(left)
-            right_text = str(right)
-            center = "CURRENT TRICK"
-        else:
-            left_text = self._player_summary(
-                "west", left, view, current_player_id, own_player_id, teams_by_id
-            )
-            right_text = self._player_summary(
-                "east", right, view, current_player_id, own_player_id, teams_by_id
-            )
-            center = ""
-        return [
-            f"{self._pad(left_text, self.SIDE_WIDTH)}"
-            f"{center_text(center, self.CENTER_WIDTH)}"
-            f"{self._pad(right_text, self.SIDE_WIDTH, align='right')}",
-        ]
-
-    def _current_trick_lines(self, view, trick_cards):
-        trick = view.get("current_trick") or {}
-        plays = trick.get("plays", [])
-        if not plays:
-            return [center_text("(no cards played)", self.TABLE_WIDTH)]
-        names = {
-            player.get("player_id"): player.get("name", player.get("player_id"))
-            for player in view.get("players", [])
-        }
-        return [
-            center_text(
-                f"{names.get(item.get('player_id'), item.get('player_id'))}: "
-                f"{self.card_text(item.get('card'))}",
-                self.TABLE_WIDTH,
-            )
-            for item in plays
-        ]
-
-    def _hand_header(self, view):
-        return f"YOUR HAND ({len(view.get('own_hand', []))} cards)"
-
-    def _hand_line(self, view):
-        legal = {
-            self._card_key(card) for card in view.get("legal_cards", [])
-        }
-        cards = []
-        for index, card in enumerate(view.get("own_hand", []), start=1):
-            marker = "*" if self._card_key(card) in legal else "-"
-            cards.append(f"{index:>2}:{self.card_text(card):<4}{marker}")
-        return "  ".join(cards) if cards else "(no cards)"
-
-    def _trick_cards(self, view):
-        trick = view.get("current_trick") or {}
-        return {
-            item.get("player_id"): self.card_text(item.get("card"))
-            for item in trick.get("plays", [])
-        }
+    @staticmethod
+    def _name(view, player_id):
+        return next((p.get("name", player_id) for p in view.get("players", ()) if p.get("player_id") == player_id), player_id or "-")
 
     @classmethod
     def card_text(cls, card):
         if not card:
             return "--"
         suit = str(card.get("suit", "")).lower()
-        rank = card.get("rank", "?")
-        return f"{RANK_SYMBOLS.get(rank, rank)}{SUIT_SYMBOLS.get(suit, suit)}"
+        return f"{RANK_SYMBOLS.get(card.get('rank'), card.get('rank', '?'))}{SUIT_SYMBOLS.get(suit, suit)}"
 
     @classmethod
     def _card_key(cls, card):
-        if not isinstance(card, dict):
-            return None
-        return (card.get("suit"), card.get("rank"))
+        return (card.get("suit"), card.get("rank")) if isinstance(card, dict) else None
+
+    def _played_cards(self, view):
+        trick = self._displayed_trick(view)
+        return {item.get("player_id"): self.card_text(item.get("card")) for item in trick.get("plays", ())}
+
+    @staticmethod
+    def _displayed_trick(view):
+        current = view.get("current_trick") or {}
+        return current if current.get("plays") else (view.get("last_completed_trick") or current)
 
     @classmethod
     def _contract_text(cls, contract):
         if not contract:
-            return "CONTRACT: --"
-        strain = str(contract.get("strain", "?"))
-        if strain.lower() == "no_trump":
-            strain = "NT"
-        else:
-            strain = SUIT_SYMBOLS.get(strain.lower(), strain.upper())
-        return f"CONTRACT: {contract.get('level', '?')} {strain}"
+            return "尚未確定"
+        strain = str(contract.get("strain", "?")).lower()
+        strain = "無王" if strain == "no_trump" else SUIT_NAMES.get(strain, strain)
+        return f"{contract.get('level', '?')} {strain}"
 
     @classmethod
     def _trump_text(cls, trump):
-        if trump is None:
+        if trump in (None, "", "-"):
             return "-"
-        if str(trump).lower() == "no_trump":
-            return "NT"
-        return SUIT_SYMBOLS.get(str(trump).lower(), str(trump))
+        value = str(trump).lower()
+        return "無王" if value == "no_trump" else SUIT_SYMBOLS.get(value, str(trump))
+
+    @staticmethod
+    def _bid_text(bid):
+        if not bid:
+            return "Pass"
+        strain = bid.get("strain", "?")
+        if isinstance(strain, dict):
+            strain = strain.get("name", "?")
+        return f"{bid.get('level', '?')} {str(strain).replace('_', ' ')}"
+
+    @staticmethod
+    def _header_line(text):
+        return "=" * 78 + "\n" + center_text(text, 78) + "\n" + "=" * 78
 
     @staticmethod
     def _pad(value, width, align="left"):
-        value = str(value)
         padding = max(width - display_width(value), 0)
-        if align == "right":
-            return " " * padding + value
-        return value + " " * padding
+        return (" " * padding + str(value)) if align == "right" else str(value) + " " * padding

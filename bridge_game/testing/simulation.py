@@ -111,7 +111,7 @@ def run_external_bots(
     bot_count=3,
     seed=42,
     action_delay=0.0,
-    timeout=60.0,
+    timeout=None,
 ):
     """Connect three bots to an already-running server for human play."""
     if bot_count != 3:
@@ -133,7 +133,10 @@ def run_external_bots(
     for thread in threads:
         thread.start()
     for thread in threads:
-        thread.join(timeout=max(0.1, timeout + 1.0))
+        if timeout is None:
+            thread.join()
+        else:
+            thread.join(timeout=max(0.1, timeout + 1.0))
     for bot in bots:
         bot.stop()
     return [bot.result for bot in bots]
@@ -184,7 +187,15 @@ def build_argument_parser():
     parser.add_argument("--games", type=int, default=1)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--delay", type=float, default=0.0, help="Bot action delay in seconds")
-    parser.add_argument("--timeout", type=float, default=60.0)
+    parser.add_argument(
+        "--timeout",
+        type=float,
+        default=0.0,
+        help=(
+            "Automated game deadline in seconds. For --bots 3, 0 means no "
+            "deadline while waiting for the human; automated games default to 60s."
+        ),
+    )
     parser.add_argument(
         "--skills",
         action="store_true",
@@ -210,7 +221,7 @@ def main(argv=None):
             port=port,
             seed=args.seed,
             action_delay=args.delay,
-            timeout=args.timeout,
+            timeout=None if args.timeout <= 0 else args.timeout,
         )
         for result in results:
             print(
@@ -228,7 +239,7 @@ def main(argv=None):
         seed=args.seed,
         host=host,
         port=port,
-        timeout=args.timeout,
+        timeout=args.timeout if args.timeout > 0 else 60.0,
         skills_enabled=args.skills,
     )
     for report in reports:

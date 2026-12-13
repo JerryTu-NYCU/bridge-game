@@ -2,8 +2,10 @@
 
 import argparse
 from collections import deque
+import logging
 import queue
 import socket
+import sys
 import threading
 import time
 import uuid
@@ -14,11 +16,15 @@ from bridge_game.network.framing import FramingError, JsonLineFramer, send_json_
 from bridge_game.network.protocol import MessageType, action_to_message
 
 
+logger = logging.getLogger(__name__)
+
+
 class NetworkClient:
-    def __init__(self, host="127.0.0.1", port=8765, name="Player"):
+    def __init__(self, host="127.0.0.1", port=8765, name="Player", debug=False):
         self.host = host
         self.port = port
         self.name = name
+        self.debug = bool(debug)
         self.connection = None
         self.player_id = None
         self.latest_view = None
@@ -29,7 +35,10 @@ class NetworkClient:
         self._reader_thread = None
         self._message_queue = queue.Queue()
         self._prompt_window = None
+        self._input_active = 0
+        self._recent_events = deque(maxlen=6)
         self.renderer = NetworkTableRenderer()
+        self._intentional_close = False
 
     def connect(self, timeout=5):
         try:
@@ -40,6 +49,7 @@ class NetworkClient:
             ) from error
         self.connection.settimeout(None)
         self.running = True
+        self._intentional_close = False
         self.send_message(
             MessageType.JOIN,
             {"name": self.name},
@@ -47,6 +57,7 @@ class NetworkClient:
         return self
 
     def close(self):
+        self._intentional_close = True
         self.running = False
         connection = self.connection
         self.connection = None
@@ -79,6 +90,8 @@ class NetworkClient:
     def send_action(self, action_request):
         if not isinstance(action_request, ActionRequest):
             raise TypeError("send_action requires an ActionRequest")
+        if self.connection is None or not self.running:
+            raise ConnectionError("Client is not connected")
         with self._send_lock:
             send_json_line(self.connection, action_to_message(action_request))
 
@@ -154,19 +167,23 @@ class NetworkClient:
     def _reader_loop(self):
         framer = JsonLineFramer()
         self.connection.settimeout(0.5)
+        disconnect_reason = "server_closed"
         try:
             while self.running:
                 try:
                     data = self.connection.recv(4096)
                 except socket.timeout:
                     continue
-                except OSError:
+                except OSError as error:
+                    disconnect_reason = f"socket_exception: {error}"
                     break
                 if not data:
+                    disconnect_reason = "peer_closed"
                     break
                 try:
                     messages = framer.feed(data)
                 except FramingError as error:
+                    disconnect_reason = f"invalid_frame: {error}"
                     self._message_queue.put({
                         "message_type": MessageType.ERROR,
                         "payload": {"error_code": "INVALID_FRAME", "message": str(error)},
@@ -176,9 +193,21 @@ class NetworkClient:
                     self._message_queue.put(message)
         finally:
             self.running = False
+            if not self._intentional_close:
+                logger.warning(
+                    "Client %s disconnected from %s:%s (%s)",
+                    self.name,
+                    self.host,
+                    self.port,
+                    disconnect_reason,
+                )
             self._message_queue.put({
                 "message_type": MessageType.ERROR,
-                "payload": {"error_code": "DISCONNECTED", "message": "Server disconnected"},
+                "payload": {
+                    "error_code": "DISCONNECTED",
+                    "message": "Server disconnected",
+                    "disconnect_reason": disconnect_reason,
+                },
             })
 
     def _handle_cli_message(self, message):
@@ -199,22 +228,23 @@ class NetworkClient:
         elif message_type == MessageType.ACTION_RESULT:
             if not payload.get("accepted"):
                 self._prompt_window = None
-                print(
-                    f"Action rejected: {payload.get('error_code')} "
-                    f"{payload.get('error_message')}"
-                )
+                print(f"操作失敗：{self._friendly_error(payload)}")
                 if self.latest_view is not None:
                     self._maybe_prompt(self.latest_view)
         elif message_type == MessageType.EVENT:
+            self._recent_events.append(payload)
             event_type = payload.get("event_type")
             if event_type in {"TRICK_COMPLETED", "ROUND_COMPLETED", "GAME_COMPLETED"}:
-                print(f"Event: {event_type}")
+                if self.latest_view is not None:
+                    self._print_view(self.latest_view)
         elif message_type in {MessageType.JOIN_REJECTED, MessageType.ERROR, MessageType.GAME_ABORTED}:
             print(f"{message_type}: {payload.get('message', payload)}")
             if message_type in {MessageType.JOIN_REJECTED, MessageType.GAME_ABORTED}:
                 self.running = False
 
     def _maybe_prompt(self, view):
+        if not self.running:
+            return
         phase = view.get("current_phase")
         is_selection = phase == "skill_selection"
         if is_selection:
@@ -243,15 +273,11 @@ class NetworkClient:
 
     def _prompt_for_view(self, view):
         request_id = uuid.uuid4().hex
+        self._input_active += 1
         try:
             if view["current_phase"] == "skill_selection":
                 candidates = view.get("skill_candidates", [])
-                for index, candidate in enumerate(candidates, start=1):
-                    print(
-                        f"{index}: {candidate.get('name')} "
-                        f"({candidate.get('instance_id')})"
-                    )
-                index = int(input("Choose skill card number: ").strip()) - 1
+                index = int(input("請選擇功能牌編號：").strip()) - 1
                 if not 0 <= index < len(candidates):
                     raise ValueError("skill card number is out of range")
                 action = ActionRequest(
@@ -265,7 +291,7 @@ class NetworkClient:
                     expected_state_revision=view.get("state_revision"),
                 )
             elif view["current_phase"] == "bidding":
-                raw = input("Bid (level strain) or Pass: ").strip()
+                raw = input("請輸入叫牌（例如 1 clubs）或 Pass：").strip()
                 if raw.lower() in {"pass", "p", ""}:
                     action = ActionRequest(
                         request_id=request_id,
@@ -281,7 +307,7 @@ class NetworkClient:
                         expected_action_window=view["action_window"],
                     )
             elif view["current_phase"] == "skill_activation":
-                raw = input("Use skill instance ID or Skip: ").strip()
+                raw = input("請輸入功能牌編號或 Skip：").strip()
                 if raw.lower() in {"skip", "s", ""}:
                     action = ActionRequest(
                         request_id=request_id,
@@ -309,7 +335,7 @@ class NetworkClient:
                     )
             else:
                 hand = view.get("own_hand", [])
-                index = int(input("Card number: ").strip()) - 1
+                index = int(input("請輸入手牌編號：").strip()) - 1
                 if not 0 <= index < len(hand):
                     raise ValueError("card number is out of range")
                 card = hand[index]
@@ -322,11 +348,36 @@ class NetworkClient:
             self.send_action(action)
         except (ValueError, IndexError, EOFError, OSError) as error:
             self._prompt_window = None
-            print(f"Invalid input: {error}")
+            print(f"輸入錯誤：{error}，請重新輸入。")
             self._maybe_prompt(view)
+        finally:
+            self._input_active -= 1
+            if self.latest_view is not None:
+                self._print_view(self.latest_view)
+
+    @staticmethod
+    def _friendly_error(payload):
+        messages = {
+            "INVALID_CARD": "這張牌不合法，請確認是否需要跟花色。",
+            "NOT_YOUR_TURN": "現在不是你的行動回合。",
+            "INVALID_BID": "叫牌格式或合約不合法。",
+            "INVALID_ACTION_WINDOW": "操作視窗已更新，請重新輸入。",
+            "INVALID_SKILL": "這張功能牌目前不能使用。",
+        }
+        return messages.get(
+            payload.get("error_code"),
+            payload.get("error_message") or payload.get("error_code") or "操作被拒絕",
+        )
 
     def _print_view(self, view):
-        print(self.renderer.render(view))
+        if self._input_active:
+            return
+        rendered = self.renderer.render(view, self._recent_events)
+        if sys.stdout.isatty():
+            # ANSI is standard terminal control, and the fallback below keeps
+            # captured/non-interactive output useful for logs and tests.
+            print("\033[2J\033[H", end="")
+        print(rendered)
 
 
 def build_argument_parser():
@@ -334,12 +385,24 @@ def build_argument_parser():
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--name", required=True)
+    parser.add_argument(
+        "--debug",
+        action="store_true",
+        help="Log connection diagnostics to stderr",
+    )
     return parser
 
 
 def main(argv=None):
     args = build_argument_parser().parse_args(argv)
-    client = NetworkClient(host=args.host, port=args.port, name=args.name)
+    if args.debug:
+        logging.basicConfig(level=logging.DEBUG)
+    client = NetworkClient(
+        host=args.host,
+        port=args.port,
+        name=args.name,
+        debug=args.debug,
+    )
     try:
         client.run()
     except (ConnectionError, OSError) as error:

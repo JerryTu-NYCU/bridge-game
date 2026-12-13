@@ -1,6 +1,7 @@
 """Single-authority TCP server for the optional skill-enabled game."""
 
 import argparse
+import logging
 import queue
 import socket
 import sys
@@ -26,6 +27,9 @@ from bridge_game.network.protocol import (
 from bridge_game.network.session import ClientSession
 
 
+logger = logging.getLogger(__name__)
+
+
 class GameServer:
     MAX_PLAYERS = 4
     PLAYER_LAYOUT = (
@@ -42,12 +46,15 @@ class GameServer:
         random_source=None,
         max_message_bytes=DEFAULT_MAX_MESSAGE_BYTES,
         skills_enabled=False,
+        debug=False,
     ):
         self.host = host
         self.port = port
         self.random_source = random_source
         self.max_message_bytes = max_message_bytes
         self.skills_enabled = bool(skills_enabled)
+        self.debug = bool(debug)
+        self.logger = logger
         self.engine = None
         self.game_aborted = False
 
@@ -220,6 +227,7 @@ class GameServer:
 
     def _client_loop(self, session):
         framer = JsonLineFramer(self.max_message_bytes)
+        disconnect_detail = {"source": "server_receive", "reason": "peer_closed"}
         try:
             while self.is_running and session.connected:
                 try:
@@ -231,6 +239,11 @@ class GameServer:
                 try:
                     messages = framer.feed(data)
                 except FramingError as error:
+                    disconnect_detail = {
+                        "source": "server_receive",
+                        "reason": "invalid_frame",
+                        "error": str(error),
+                    }
                     self._safe_send(
                         session,
                         make_message(
@@ -241,10 +254,21 @@ class GameServer:
                     break
                 for message in messages:
                     self._messages.put(("message", session, message))
-        except OSError:
-            pass
+        except OSError as error:
+            disconnect_detail = {
+                "source": "server_receive",
+                "reason": "socket_exception",
+                "error": str(error),
+            }
+        except Exception as error:  # pragma: no cover - defensive thread boundary
+            disconnect_detail = {
+                "source": "server_receive",
+                "reason": "program_exception",
+                "error": f"{type(error).__name__}: {error}",
+            }
+            self.logger.exception("Unhandled client loop exception")
         finally:
-            self._messages.put(("disconnect", session, None))
+            self._messages.put(("disconnect", session, disconnect_detail))
 
     def _control_loop(self):
         while self.is_running:
@@ -255,9 +279,27 @@ class GameServer:
             if kind == "stop":
                 return
             if kind == "disconnect":
-                self._handle_disconnect(session)
+                self._handle_disconnect(session, value)
             elif kind == "message":
-                self._handle_message(session, value)
+                try:
+                    self._handle_message(session, value)
+                except Exception as error:  # pragma: no cover - defensive thread boundary
+                    self.logger.exception(
+                        "Unhandled server message exception player=%s session=%s context=%s",
+                        session.player_id,
+                        session.session_id[:8],
+                        self._state_context(),
+                    )
+                    self._safe_send(
+                        session,
+                        make_message(
+                            MessageType.ERROR,
+                            {
+                                "error_code": "SERVER_ERROR",
+                                "message": "Server could not process the request",
+                            },
+                        ),
+                    )
 
     def _handle_message(self, session, raw_message):
         try:
@@ -416,6 +458,10 @@ class GameServer:
         result_payload["private_events"] = []
         self._safe_send(session, make_message(MessageType.ACTION_RESULT, result_payload))
         if duplicate or not result.accepted:
+            # A rejected request may have used an old revision/window.  Send
+            # the current authorized view back to only this player so clients
+            # can resynchronize without weakening action validation.
+            self._send_view(session)
             return
 
         self._broadcast_events(result.public_events)
@@ -490,8 +536,37 @@ class GameServer:
                     session,
                     make_message(MessageType.PLAYER_VIEW, view.to_dict()),
                 )
-            except (OSError, ValueError):
-                self._messages.put(("disconnect", session, None))
+            except (OSError, ValueError) as error:
+                self._messages.put(
+                    (
+                        "disconnect",
+                        session,
+                        {
+                            "source": "server_view_send",
+                            "reason": "send_exception",
+                            "error": str(error),
+                        },
+                    )
+                )
+
+    def _send_view(self, session):
+        if self.engine is None or session.player_id is None:
+            return
+        try:
+            view = self.engine.build_player_view(session.player_id)
+            self._safe_send(session, make_message(MessageType.PLAYER_VIEW, view.to_dict()))
+        except (OSError, ValueError) as error:
+            self._messages.put(
+                (
+                    "disconnect",
+                    session,
+                    {
+                        "source": "server_view_send",
+                        "reason": "send_exception",
+                        "error": str(error),
+                    },
+                )
+            )
 
     def _broadcast_events(self, events):
         for event in events:
@@ -512,12 +587,37 @@ class GameServer:
     def _safe_send(self, session, message):
         try:
             session.send(message)
-        except (OSError, FramingError):
-            self._messages.put(("disconnect", session, None))
+        except (OSError, FramingError) as error:
+            self.logger.warning(
+                "Send failed player=%s session=%s reason=%s context=%s",
+                session.player_id,
+                session.session_id[:8],
+                error,
+                self._state_context(),
+            )
+            self._messages.put(
+                (
+                    "disconnect",
+                    session,
+                    {
+                        "source": "server_send",
+                        "reason": "socket_exception",
+                        "error": str(error),
+                    },
+                )
+            )
 
-    def _handle_disconnect(self, session):
+    def _handle_disconnect(self, session, detail=None):
         if session not in self.sessions:
             return
+        if self.debug or self.engine is None or not self.engine.is_game_end:
+            self.logger.warning(
+                "Player disconnected player=%s session=%s detail=%s context=%s",
+                session.player_id,
+                session.session_id[:8],
+                detail or {"source": "unknown", "reason": "unknown"},
+                self._state_context(),
+            )
         was_joined = session.player_id is not None
         self._remove_session(session)
         session.close()
@@ -541,6 +641,30 @@ class GameServer:
             if session in self._sessions:
                 self._sessions.remove(session)
 
+    def _state_context(self):
+        engine = self.engine
+        if engine is None:
+            return {
+                "round": None,
+                "trick": None,
+                "phase": None,
+                "action_window": None,
+                "state_revision": None,
+            }
+        state = engine.game_state
+        current_round = getattr(engine, "current_round", None)
+        return {
+            "round": state.current_round_number,
+            "trick": (
+                len(current_round.completed_tricks) + 1
+                if current_round is not None
+                else None
+            ),
+            "phase": engine.phase.value,
+            "action_window": engine.action_window,
+            "state_revision": engine.state_revision,
+        }
+
 
 def build_argument_parser():
     parser = argparse.ArgumentParser(description="Bridge Game localhost server")
@@ -550,6 +674,11 @@ def build_argument_parser():
         "--skills",
         action="store_true",
         help="Enable the Phase 5 skill-card framework and secret selection",
+    )
+    parser.add_argument(
+        "--debug",
+        action="store_true",
+        help="Log connection and protocol diagnostics to stderr",
     )
     return parser
 
@@ -581,10 +710,13 @@ def detect_lan_ipv4_addresses():
 
 def main(argv=None):
     args = build_argument_parser().parse_args(argv)
+    if args.debug:
+        logging.basicConfig(level=logging.DEBUG)
     server = GameServer(
         host=args.host,
         port=args.port,
         skills_enabled=args.skills,
+        debug=args.debug,
     )
     try:
         server.start()

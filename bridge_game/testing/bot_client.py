@@ -1,11 +1,15 @@
 """A development bot that plays through the real TCP Client protocol."""
 
 from dataclasses import dataclass, field
+import logging
 import time
 
 from bridge_game.network.client import NetworkClient
 from bridge_game.network.protocol import MessageType
 from bridge_game.testing.bot_policy import BotPolicy
+
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -43,6 +47,7 @@ class BotClient:
         self._last_submitted_window = None
         self._pending_request_id = None
         self._pending_action = None
+        self._awaiting_refresh = False
         self._not_before = 0.0
         self._stop = False
 
@@ -50,11 +55,17 @@ class BotClient:
     def name(self):
         return self.result.name
 
-    def run(self, timeout=60.0):
-        deadline = time.monotonic() + timeout
+    def run(self, timeout=None):
+        """Run until the game ends, or until an optional test deadline.
+
+        ``timeout`` is deliberately opt-in.  A bot attached to a human's
+        game must not interpret a long, otherwise-valid input wait as a
+        network failure.  Stress tests can still provide a finite deadline.
+        """
+        deadline = None if timeout is None else time.monotonic() + timeout
         try:
             self.client.connect()
-            while not self._stop and time.monotonic() < deadline:
+            while not self._stop and (deadline is None or time.monotonic() < deadline):
                 try:
                     message = self.client.receive_message(self.receive_timeout)
                 except TimeoutError:
@@ -64,10 +75,20 @@ class BotClient:
                 self._maybe_submit_action()
                 if self.result.completed or self.result.aborted:
                     break
-            if not self.result.completed and not self.result.aborted and self.result.error is None:
+            if (
+                deadline is not None
+                and not self.result.completed
+                and not self.result.aborted
+                and self.result.error is None
+            ):
                 self.result.error = f"Bot timed out after {timeout:.1f}s"
+                logger.warning("Bot %s timed out after %.1fs", self.name, timeout)
         except (ConnectionError, OSError, ValueError, TypeError) as error:
             self.result.error = str(error)
+            logger.warning("Bot %s stopped: %s: %s", self.name, type(error).__name__, error)
+        except Exception as error:  # pragma: no cover - defensive thread boundary
+            self.result.error = f"{type(error).__name__}: {error}"
+            logger.exception("Bot %s crashed", self.name)
         finally:
             self.client.close()
         return self.result
@@ -83,6 +104,7 @@ class BotClient:
             self.result.player_id = payload.get("player_id")
         elif message_type == MessageType.PLAYER_VIEW:
             self.latest_view = payload
+            self._awaiting_refresh = False
             if payload.get("final_result") is not None:
                 self.result.final_result = payload["final_result"]
                 self.result.completed = True
@@ -90,9 +112,11 @@ class BotClient:
             if payload.get("request_id") == self._pending_request_id:
                 self._pending_request_id = None
                 if not payload.get("accepted"):
-                    # Keep the window marked as attempted.  The bot waits for
-                    # a newer authoritative view instead of retrying forever.
-                    self._last_submitted_window = self.latest_view.get("action_window") if self.latest_view else None
+                    # The server may reject a stale request without advancing
+                    # the action window.  Clear the marker so the next
+                    # authoritative view can be acted on again.
+                    self._last_submitted_window = None
+                    self._awaiting_refresh = True
         elif message_type == MessageType.EVENT:
             event_type = payload.get("event_type")
             event_payload = payload.get("payload", {})
@@ -116,14 +140,14 @@ class BotClient:
 
     def _maybe_submit_action(self):
         view = self.latest_view
-        if self._stop:
+        if self._stop or not self.client.running:
             return
         now = time.monotonic()
         if self._pending_action is not None:
             if now >= self._not_before:
                 self._send_pending_action()
             return
-        if view is None or self._pending_request_id is not None:
+        if view is None or self._pending_request_id is not None or self._awaiting_refresh:
             return
         if now < self._not_before:
             return

@@ -1,6 +1,6 @@
 # Bridge Game
 
-目前版本是四人、兩隊、四輪的 Bridge-inspired 遊戲，保留既有 Bidding、合約、跟牌、13 墩與自訂計分規則。Phase 0–5 已完成；Phase 5.1 目前進行 Cleanup & Stabilization，只整理既有程式與驗證穩定性，不實作個別技能效果。25 種個別技能效果仍為 0/25，正式 GUI 與真正跨電腦 LAN 實測尚未完成。
+目前版本是四人、兩隊、四輪的 Bridge-inspired 遊戲，保留既有 Bidding、合約、跟牌、13 墩與自訂計分規則。Phase 0–5.2 已完成；Phase 5.2 聚焦 Network Terminal 俯瞰式牌桌與固定畫面更新，不實作個別技能效果。25 種個別技能效果仍為 0/25，正式 GUI 與真正跨電腦 LAN 實測尚未完成。
 
 ## 環境與安裝
 
@@ -92,7 +92,9 @@ Terminal 3 啟動真人 Client：
 python3 -m bridge_game.network.client --host 127.0.0.1 --port 8765 --name Human
 ```
 
-Bot 會自動叫牌及出合法牌；真人仍只在自己的回合輸入操作。`--delay 0.5` 可讓 Bot 每次操作延遲約 0.5 秒，方便觀察。
+Bot 會自動叫牌及出合法牌；真人仍只在自己的回合輸入操作。`--delay 0.5` 可讓 Bot 每次操作延遲約 0.5 秒，方便觀察。外接模式預設不設整場遊戲 deadline，真人可以在合法操作窗口長時間閱讀或思考；若要做自動化受控測試，可明確加上例如 `--timeout 60`。`--bots 3` 的 `--skills` 設定必須由 Server 指令提供，不會由 Bot 指令覆蓋。
+
+若要保留連線診斷，可在 Server 及真人 Client 加上 `--debug`。正常畫面不顯示技術 log；發生斷線時 log 會記錄玩家、首先觀察到關閉的一端、原因，以及輪數、墩數、phase、Action Window 和 State Revision，不會記錄秘密手牌或技能卡。
 
 ### 四位 Bot
 
@@ -110,7 +112,7 @@ python3 -m bridge_game.testing.simulation --bots 4 --games 1 --seed 42
 python3 -m bridge_game.testing.simulation --games 10 --seed 42
 ```
 
-工具會回報每場 seed、完成輪數、完成墩數、最終結果一致性、失敗、timeout 及總時間。可用 `--timeout` 設定單場上限；`--port 0`（預設）避免固定 Port 衝突。
+工具會回報每場 seed、完成輪數、完成墩數、最終結果一致性、失敗、timeout 及總時間。可用 `--timeout` 設定自動化單場上限；`--port 0`（預設）避免固定 Port 衝突。這個 timeout 只適用於四 Bot 自動測試；不要把它當成真人遊戲的 idle timeout。
 
 ## Phase 4C Network Terminal 四方形牌桌
 
@@ -118,15 +120,37 @@ Network Client 收到 `PLAYER_VIEW` 後，會使用 `bridge_game/cli/network_ren
 
 Renderer 只格式化序列化 `PlayerView`，不接觸完整 `GameState`、domain `Player`、`Round` 或 `Trick`，也不執行規則判定或修改狀態。技能手牌、公開效果及私人資訊只保留顯示位置，尚未實作技能卡。叫牌／出牌輸入仍由 `NetworkClient` 送出 `ActionRequest`；格式錯誤、索引錯誤或 Server 拒絕後會回到同一操作視窗重新輸入。
 
+## Phase 5.2 Network Terminal 牌桌 UI
+
+Network Terminal 已恢復原始單機版的俯瞰式四方牌桌風格，但資料來源仍是伺服器授權的 `PlayerView`。畫面以目前 Client 為 SOUTH，依真實 `seat_id` 旋轉 NORTH／WEST／EAST；隊伍與座位分開顯示，不以固定 Player ID 推導位置。中央牌桌顯示四個相對位置的出牌，完成第四張後會保留上一墩及勝者，直到下一墩開始。
+
+畫面固定由上而下包含遊戲資訊、叫牌紀錄、隊伍分數／墩數、中央俯瞰式牌桌、自己的普通手牌、自己的功能牌、公開獎勵／效果、最近事件及操作提示。牌桌沿用原始單機 `TerminalTableRenderer` 的上／左／右／下配置與中央牌區；左右玩家以窄欄位顯示座位、隊伍、手牌數及分數，避免推歪中央牌桌。自己的手牌依花色分組，牌面上方顯示操作編號，下方顯示 `*` 合法標記。
+
+TTY 會使用標準 ANSI 清屏回到畫面頂端；輸入進行中暫緩刷新，避免 Bot 行動覆蓋玩家正在輸入的內容；非互動輸出則使用純文字 fallback。Renderer 不接觸完整 `GameState`、`Round`、`Trick`、`Player` 或 `SkillPool`，也不實作任何技能效果。
+
 ## Phase 5 功能牌共用架構
 
 預設仍是無技能模式，原本啟動方式及四人 Bot Stress Test 不變。若要驗證 Phase 5 的技能牌基礎流程，可啟用 `--skills`：
 
 ```bash
 python3 -m bridge_game.network.server --host 127.0.0.1 --port 8765 --skills
-python3 -m bridge_game.testing.simulation --bots 3 --host 127.0.0.1 --port 8765 --seed 42
 python3 -m bridge_game.testing.simulation --games 10 --seed 42 --skills
 ```
+
+一真人加三 Bot 的技能框架試玩需要三個 Terminal：
+
+```bash
+# Terminal 1: 啟用技能框架的伺服器
+python3 -m bridge_game.network.server --host 127.0.0.1 --port 8765 --skills
+
+# Terminal 2: 真人 Network Terminal
+python3 -m bridge_game.network.client --name Alice --host 127.0.0.1 --port 8765 --debug
+
+# Terminal 3: 連入同一伺服器的三個 Bot
+python3 -m bridge_game.testing.simulation --bots 3 --host 127.0.0.1 --port 8765 --seed 42
+```
+
+無技能模式則移除 Server 指令的 `--skills`。`--skills` 必須加在 Server；`--bots 3` 只是連入既有 Server，不會自行改變 Server 的技能設定。
 
 Phase 5 已建立 25 種 `SkillDefinition`、27 張唯一 `SkillInstance`、中央 `SkillPool` 守恆帳本、四人秘密三選一、前三輪公開合約獎勵、跨輪 HELD 持有、技能 Action API、ActiveEffect／EffectResolver、DISC 抵銷介面及 ScoreModifier 邊界。`PlayerView` 只提供本人技能手牌／候選牌／私人事件，公開獎勵及允許公開的效果則提供給全體；完整牌庫、其他玩家候選及秘密部署不會傳給 Client。
 
@@ -138,9 +162,11 @@ Phase 5 已建立 25 種 `SkillDefinition`、27 張唯一 `SkillInstance`、中�
 
 - 叫牌：輸入 `Pass`，或輸入例如 `1 clubs`、`3 hearts` 的「階級 花色」。
 - 出牌：輸入目前自己手牌旁的牌號。
-- 技能框架模式：在三選一窗口輸入候選卡的編號；目前只會完成選牌生命週期，未實作卡牌效果會明確顯示為 `unimplemented`。
+- 技能框架模式：Server 必須以 `--skills` 啟動；在三選一窗口輸入候選卡的編號。自己的持有功能牌會持續顯示於普通手牌下方；目前只完成選牌／持有生命週期，個別卡牌效果尚未開放。
 - 輸入 `0`、負數、非數字或超出範圍的牌號會要求重新輸入，不會選到最後一張牌。
 - Server 拒絕的叫牌、出牌或技能選擇會回到相同操作窗口；斷線或遊戲結束後 Client 會停止。
+
+收到過期或被拒絕的 Action 時，Server 會只向提交者補送最新授權 `PlayerView`；Client／Bot 會等待這個 View 再重新判斷，不會移除 Server 的操作驗證，也不會因重複 View 或正常等待而自行斷線。這仍不是 reconnect system：真正的 TCP 斷線會中止進行中的遊戲。
 
 ## 測試與目前進度
 
@@ -152,12 +178,13 @@ git diff --check
 
 目前進度：
 
-- Phase 0–5：已完成。
-- Phase 5.1：Cleanup & Stabilization，進行中／本次整理範圍。
+- Phase 0–5.1：已完成。
+- Phase 5.2：Network Terminal 俯瞰式牌桌、相對玩家視角、固定畫面刷新及技能三選一顯示，已完成；等待實際試玩確認。
+- Phase 5.2 連線穩定性修正：外接真人模式不再套用自動化整場 timeout；拒絕 Action 後補送 PlayerView，並加入可選 TCP 斷線診斷與慢速真人替代 Client 測試。
 - 個別技能效果：0/25，尚未開始。
 - 跨電腦 LAN：尚未實測；目前只驗證 localhost TCP 與可用的 LAN bind 設定。
 - GUI：尚未實作。
-- Phase 6：尚未開始，暫停至 Phase 5.1 完成並另行啟動。
+- Phase 6：尚未開始，暫停至使用者明確恢復。
 
 已知限制：沒有 reconnect、身份驗證、LAN discovery、持久化、觀戰、正式 AI 接管或正式 GUI；Bot 只用於開發測試。V4.1 第 11 頁列出的技能衝突與部分觸發細節仍是待確認規則，不能視為已實作。
 
@@ -181,7 +208,7 @@ python3 -m pytest -q
 - `bridge_game/skills/`：可選的功能牌定義、27 張實體牌、牌庫、窗口、效果及生命週期。
 - `bridge_game/players/seat.py`：Seat enum 與固定順時鐘座位順序。
 - `bridge_game/cli/`：Terminal 輸入、顯示與牌桌渲染。
-- `bridge_game/cli/network_renderer.py`：只讀序列化 PlayerView 的 Network Terminal 四方形牌桌 Renderer。
+- `bridge_game/cli/network_renderer.py`：只讀序列化 PlayerView 的 Network Terminal 相對視角俯瞰式牌桌 Renderer。
 - `bridge_game/skills/definition.py`：不可變技能定義及啟用階段。
 - `bridge_game/skills/instance.py`：實體技能卡及 POOL／OFFER／REWARD／HELD／ACTIVE 狀態。
 - `bridge_game/skills/registry.py`：25 種 V4.1 技能定義 Registry。
@@ -223,4 +250,4 @@ python3 -m pytest -q
 
 ## 開發規範
 
-請先閱讀 `AGENTS.md`。目前 Phase 4A LAN bind 準備、Phase 4B 開發用 Bot／Stress Test、Phase 4C Network Terminal 四方形牌桌及 Phase 5 功能牌共用架構已完成；真正跨電腦 LAN 實測及個別技能效果仍待後續階段驗證。不可把 Bot 當成正式 AI、Reconnect 或已完成的技能卡規則。
+請先閱讀 `AGENTS.md`。目前 Phase 4A LAN bind 準備、Phase 4B 開發用 Bot／Stress Test、Phase 4C Network Terminal 四方形牌桌、Phase 5 功能牌共用架構及 Phase 5.2 Terminal UI 已完成；真正跨電腦 LAN 實測及個別技能效果仍待後續階段驗證。不可把 Bot 當成正式 AI、Reconnect 或已完成的技能卡規則。
