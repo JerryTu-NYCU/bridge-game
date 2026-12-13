@@ -1578,31 +1578,52 @@ class GameEngine:
         return self._resolve_parity_skill(effect, event, "odd")
 
     def _resolve_skill_12(self, effect, event, context):
-        if event["event_type"] != "SKILL_DEPLOYED":
-            return EffectResolution(effect.effect_id, "pending", False, "Waiting for deployment")
-        if event["payload"].get("effect_id") != effect.effect_id:
-            return EffectResolution(effect.effect_id, "pending", False, "Waiting for deployment")
-        target_id = effect.parameters.get("target_player_id")
-        if self.current_round is None:
-            return False
-        trick = self.current_round.current_trick
-        if any(player.player_id == target_id for player, _ in trick.plays):
-            return False
-        self._trick_eligible_player_ids = {
-            effect.owner_player_id,
-            target_id,
-        }
-        self._record_event(
-            "SKILL_DUEL_ESTABLISHED",
-            {
-                "skill_number": 12,
-                "skill_name": "誅伏賜死",
-                "owner_player_id": effect.owner_player_id,
-                "target_player_id": target_id,
-                "eligible_player_ids": sorted(self._trick_eligible_player_ids),
-            },
+        event_type = event["event_type"]
+        if event_type == "SKILL_DEPLOYED":
+            if event["payload"].get("effect_id") != effect.effect_id:
+                return EffectResolution(
+                    effect.effect_id, "pending", False, "Waiting for deployment"
+                )
+            target_id = effect.parameters.get("target_player_id")
+            if self.current_round is None:
+                return False
+            trick = self.current_round.current_trick
+            if any(player.player_id == target_id for player, _ in trick.plays):
+                return False
+            effect.parameters["target_trick_number"] = len(
+                self.current_round.completed_tricks
+            ) + 1
+            self._trick_eligible_player_ids = {
+                effect.owner_player_id,
+                target_id,
+            }
+            self._record_event(
+                "SKILL_DUEL_ESTABLISHED",
+                {
+                    "skill_number": 12,
+                    "skill_name": "誅伏賜死",
+                    "owner_player_id": effect.owner_player_id,
+                    "target_player_id": target_id,
+                    "eligible_player_ids": sorted(self._trick_eligible_player_ids),
+                },
+            )
+            # The eligibility set applies immediately, but the physical card
+            # remains ACTIVE until this trick is fully resolved.
+            return EffectResolution(
+                effect.effect_id,
+                "pending",
+                True,
+                "Duel remains active until the trick ends",
+            )
+        if (
+            event_type == "TRICK_RESOLVE"
+            and effect.parameters.get("target_trick_number")
+            == event["payload"].get("trick_number")
+        ):
+            return True
+        return EffectResolution(
+            effect.effect_id, "pending", False, "Waiting for the duel trick to end"
         )
-        return True
 
     def _resolve_skill_22(self, effect, event, context):
         event_type = event["event_type"]

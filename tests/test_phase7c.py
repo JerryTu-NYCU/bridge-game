@@ -107,6 +107,11 @@ def test_skill_12_uses_special_duel_comparison_and_keeps_all_four_cards():
 
     assert use(engine, "P1", skill_id, {"target_player_id": "P3"}).accepted
     assert engine._trick_eligible_player_ids == {"P1", "P3"}
+    duel_effect = next(
+        effect for effect in engine.skill_engine.effects if effect.instance_id == skill_id
+    )
+    assert duel_effect.first_resolved is True
+    assert engine.skill_engine.pool.get(skill_id).location == SkillLocation.ACTIVE
     assert play(engine, "P1", "duel-p1", cards[0][0]).accepted
     assert play(engine, "P2", "duel-p2", cards[1][0]).accepted
     assert play(engine, "P3", "duel-p3", cards[2][0]).accepted

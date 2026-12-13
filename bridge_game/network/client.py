@@ -109,13 +109,21 @@ class NetworkClient:
                 remaining = None if deadline is None else deadline - time.monotonic()
                 if remaining is not None and remaining <= 0:
                     raise TimeoutError("Timed out waiting for server message")
-                self.connection.settimeout(remaining)
+                connection = self.connection
+                if connection is None:
+                    raise ConnectionError("Client connection was closed")
+                connection.settimeout(remaining)
                 try:
-                    data = self.connection.recv(4096)
+                    data = connection.recv(4096)
                 except socket.timeout as error:
                     raise TimeoutError("Timed out waiting for server message") from error
                 finally:
-                    self.connection.settimeout(None)
+                    # close() may run concurrently with this receive loop;
+                    # restore the timeout only on the socket used for recv.
+                    try:
+                        connection.settimeout(None)
+                    except OSError:
+                        pass
                 if not data:
                     self.running = False
                     raise ConnectionError("Server closed the connection")

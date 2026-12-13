@@ -485,20 +485,25 @@ class GameServer:
     def _advance_game_flow(self):
         if self.engine is None or self.engine.phase != GamePhase.ROUND_SETTLEMENT:
             return
-        public_start = len(self.engine._public_events)
-        private_start = {
-            player_id: len(events)
+        # Private event history is intentionally a bounded ring.  Track
+        # object identity instead of list indexes, because a new event may
+        # evict an older entry and move back into an index below private_start.
+        public_seen = {id(event) for event in self.engine._public_events}
+        private_seen = {
+            player_id: {id(event) for event in events}
             for player_id, events in self.engine._private_events.items()
         }
         result = self.engine.finish_round()
         self._broadcast_events(
-            event for event in self.engine._public_events[public_start:]
+            event for event in self.engine._public_events
+            if id(event) not in public_seen
             if event.event_type != "ROUND_COMPLETED"
         )
         self._send_private_events(
             event
             for player_id, events in self.engine._private_events.items()
-            for event in events[private_start.get(player_id, 0):]
+            for event in events
+            if id(event) not in private_seen.get(player_id, set())
         )
         self._broadcast(
             MessageType.EVENT,
@@ -509,20 +514,22 @@ class GameServer:
         )
         self._broadcast_views()
         if self.engine.is_finished:
-            public_start = len(self.engine._public_events)
-            private_start = {
-                player_id: len(events)
+            public_seen = {id(event) for event in self.engine._public_events}
+            private_seen = {
+                player_id: {id(event) for event in events}
                 for player_id, events in self.engine._private_events.items()
             }
             self.engine.complete_post_round()
             self._broadcast_events(
-                event for event in self.engine._public_events[public_start:]
+                event for event in self.engine._public_events
+                if id(event) not in public_seen
                 if event.event_type != "GAME_COMPLETED"
             )
             self._send_private_events(
                 event
                 for player_id, events in self.engine._private_events.items()
-                for event in events[private_start.get(player_id, 0):]
+                for event in events
+                if id(event) not in private_seen.get(player_id, set())
             )
             self._broadcast(
                 MessageType.EVENT,

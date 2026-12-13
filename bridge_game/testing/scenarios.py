@@ -143,6 +143,11 @@ def configure_scenario(engine, scenario_name):
             )
             pool._move(replacement_id, SkillLocation.REWARD, reward_round=desired.reward_round)
             engine.skill_engine.reward_instance_id = replacement_id
+            # ``available`` was captured before the replacement was moved.
+            # Remove it so a reward card cannot be placed into an OFFER and
+            # returned to POOL while reward_instance_id still points to it.
+            if replacement_id in available:
+                available.remove(replacement_id)
             pool._move(instance_id, SkillLocation.POOL)
             available.append(instance_id)
     for instance_id in desired_ids:
@@ -172,6 +177,10 @@ def configure_scenario(engine, scenario_name):
         )
     if scenario_name == "scenario_22_20":
         return lambda configured_engine: _configure_prediction_and_replay_hands(
+            configured_engine
+        )
+    if scenario_name == "scenario_all_multipliers":
+        return lambda configured_engine: _configure_all_multiplier_cards(
             configured_engine
         )
 
@@ -222,20 +231,24 @@ def _configure_duel_hands(engine):
 
 def _configure_prediction_hands(engine, scenario_name):
     predicted_rank = Rank.KING if scenario_name == "scenario_22_20" else Rank.ACE
+    target_id = "P3" if scenario_name == "scenario_12_22" else "P2"
+    prefixes = {
+        "P1": [
+            Card(Suit.CLUBS, Rank.ACE),
+            Card(Suit.SPADES, Rank.TWO),
+        ],
+        "P2": [
+            Card(Suit.CLUBS, Rank.TWO),
+            Card(Suit.SPADES, Rank.THREE if target_id == "P3" else predicted_rank),
+        ],
+        "P3": [Card(Suit.CLUBS, Rank.THREE)],
+        "P4": [Card(Suit.CLUBS, Rank.FOUR), Card(Suit.SPADES, Rank.FOUR)],
+    }
+    if target_id == "P3":
+        prefixes[target_id].append(Card(Suit.SPADES, predicted_rank))
     _assign_prefix_hands(
         engine,
-        {
-            "P1": [
-                Card(Suit.CLUBS, Rank.ACE),
-                Card(Suit.SPADES, Rank.TWO),
-            ],
-            "P2": [
-                Card(Suit.CLUBS, Rank.TWO),
-                Card(Suit.SPADES, predicted_rank),
-            ],
-            "P3": [Card(Suit.CLUBS, Rank.THREE), Card(Suit.SPADES, Rank.THREE)],
-            "P4": [Card(Suit.CLUBS, Rank.FOUR), Card(Suit.SPADES, Rank.FOUR)],
-        },
+        prefixes,
     )
 
 
@@ -247,6 +260,20 @@ def _configure_prediction_and_replay_hands(engine):
         SkillLocation.HELD,
         owner_player_id="P1",
     )
+    engine.skill_engine.pool.assert_conservation()
+
+
+def _configure_all_multiplier_cards(engine):
+    """Trusted setup for exercising all four score multipliers together."""
+    _configure_parity_hands(engine, "scenario_all_multipliers")
+    for number in (18, 23, 24):
+        instance = _instance_for_number(engine, number)
+        if instance.location != SkillLocation.HELD:
+            engine.skill_engine.pool._move(
+                instance.instance_id,
+                SkillLocation.HELD,
+                owner_player_id="P1",
+            )
     engine.skill_engine.pool.assert_conservation()
 
 
@@ -262,6 +289,7 @@ class ScenarioBotPolicy(BotPolicy):
         super().__init__(seed=seed)
         self.desired_numbers = tuple(desired_numbers)
         self.scenario_name = scenario_name
+        self._full_pass_completed = False
 
     def choose_action(self, view):
         if view.get("current_phase") == "skill_selection":
@@ -275,16 +303,24 @@ class ScenarioBotPolicy(BotPolicy):
                         include_state_revision=True,
                     )
         window = view.get("skill_window") or {}
-        if view.get("current_phase") == "player_turn" and self.scenario_name in {"scenario_23", "scenario_24"}:
-            target_ranks = (
-                (Rank.TWO.value, Rank.FOUR.value)
-                if self.scenario_name == "scenario_23"
-                else (Rank.TWO.value, Rank.THREE.value)
-            )
+        if view.get("current_phase") == "player_turn" and self.scenario_name in {"scenario_23", "scenario_24", "scenario_all_multipliers"}:
+            if self.scenario_name == "scenario_all_multipliers":
+                target_ranks = {
+                    2: {"P1": Rank.TWO.value, "P2": Rank.FOUR.value, "P3": Rank.SIX.value, "P4": Rank.EIGHT.value},
+                    3: {"P1": Rank.ACE.value, "P2": Rank.THREE.value, "P3": Rank.FIVE.value, "P4": Rank.SEVEN.value},
+                }.get(view.get("trick_number"), {})
+                chosen_rank = target_ranks.get(view.get("player_id"))
+            else:
+                target_ranks = (
+                    (Rank.TWO.value, Rank.FOUR.value)
+                    if self.scenario_name == "scenario_23"
+                    else (Rank.TWO.value, Rank.THREE.value)
+                )
+                trick_number = view.get("trick_number", 1)
+                chosen_rank = target_ranks[trick_number - 1] if 1 <= trick_number <= 2 else None
             trick_number = view.get("trick_number", 1)
-            if 1 <= trick_number <= 2:
+            if chosen_rank is not None:
                 legal = view.get("legal_cards", ())
-                chosen_rank = target_ranks[trick_number - 1]
                 candidates = [item for item in legal if item.get("rank") == chosen_rank]
                 if candidates:
                     return self._request(
@@ -292,14 +328,16 @@ class ScenarioBotPolicy(BotPolicy):
                         {"card": candidates[0]},
                         view,
                     )
-        if view.get("current_phase") == "player_turn" and self.scenario_name in {"scenario_22", "scenario_22_20"}:
+        if view.get("current_phase") == "player_turn" and self.scenario_name in {"scenario_22", "scenario_22_20", "scenario_12_22"}:
             trick_number = view.get("trick_number", 1)
             player_id = view.get("player_id")
             predicted_rank = 13 if self.scenario_name == "scenario_22_20" else 14
             # In the combined scenario, the BEFORE_PLAY window must deploy
             # skill 20 before P1 submits the deterministic second-trick card.
             # The normal skill-window branch below owns that action.
-            if self.scenario_name == "scenario_22_20" and trick_number == 2:
+            if self.scenario_name == "scenario_12_22" and trick_number == 1:
+                desired = None
+            elif self.scenario_name == "scenario_22_20" and trick_number == 2:
                 skill_window = view.get("skill_window") or {}
                 if skill_window.get("phase") == "BEFORE_PLAY":
                     available_numbers = {
@@ -332,8 +370,8 @@ class ScenarioBotPolicy(BotPolicy):
                     (1, "P3"): ("Clubs", 3),
                     (1, "P4"): ("Clubs", 4),
                     (2, "P1"): ("Spades", 2),
-                    (2, "P2"): ("Spades", predicted_rank),
-                    (2, "P3"): ("Spades", 3),
+                    (2, "P2"): ("Spades", predicted_rank if self.scenario_name != "scenario_12_22" else 3),
+                    (2, "P3"): ("Spades", predicted_rank if self.scenario_name == "scenario_12_22" else 3),
                     (2, "P4"): ("Spades", 4),
                 }.get((trick_number, player_id))
             if desired is not None:
@@ -361,7 +399,24 @@ class ScenarioBotPolicy(BotPolicy):
                     view,
                     include_state_revision=False,
                 )
-        if view.get("current_phase") == "bidding" and self.scenario_name in {"scenario_18", "scenario_18_13"}:
+        if window.get("phase") == "POST_BIDDING" and window.get("player_id") == view.get("player_id"):
+            available = {
+                item.get("skill_number"): item
+                for item in view.get("skill_hand", ())
+                if item.get("instance_id") in window.get("allowed_skill_ids", ())
+            }
+            if self.scenario_name in {"scenario_all_multipliers"} and 13 in available:
+                return self._request(
+                    "USE_SKILL",
+                    {
+                        "window_id": view["action_window"],
+                        "instance_id": available[13]["instance_id"],
+                        "skill_parameters": {},
+                    },
+                    view,
+                    include_state_revision=False,
+                )
+        if view.get("current_phase") == "bidding" and self.scenario_name in {"scenario_18", "scenario_18_13", "scenario_all_multipliers"}:
             if not any(item.get("bid") for item in view.get("bidding_history", ())):
                 return self._request(
                     "BID",
@@ -369,7 +424,12 @@ class ScenarioBotPolicy(BotPolicy):
                     view,
                 )
         if view.get("current_phase") == "bidding" and self.scenario_name == "scenario_18_pass":
-            return self._request("PASS", {}, view)
+            if not self._full_pass_completed:
+                if not any(item.get("bid") for item in view.get("bidding_history", ())):
+                    self._full_pass_completed = True
+                return self._request("PASS", {}, view)
+            if not any(item.get("bid") for item in view.get("bidding_history", ())):
+                return self._request("BID", {"level": 1, "strain": "clubs"}, view)
         if window.get("phase") == "BEFORE_BID" and window.get("player_id") == view.get("player_id"):
             available = {
                 item.get("skill_number"): item
@@ -405,6 +465,13 @@ class ScenarioBotPolicy(BotPolicy):
                         include_state_revision=False,
                     )
             if self.scenario_name in {"scenario_12", "scenario_12_fallback", "scenario_12_14", "scenario_12_17", "scenario_12_22", "scenario_12_23"} and 12 in available:
+                if self.scenario_name == "scenario_12_22" and view.get("trick_number", 1) == 1:
+                    return self._request(
+                        "SKIP_SKILL",
+                        {"window_id": view["action_window"]},
+                        view,
+                        include_state_revision=False,
+                    )
                 targets = window.get("allowed_targets_12", ())
                 if targets:
                     target_id = next(
@@ -425,13 +492,14 @@ class ScenarioBotPolicy(BotPolicy):
                 targets = window.get("allowed_targets_22", ())
                 if targets:
                     prediction_rank = 13 if self.scenario_name == "scenario_22_20" else 14
+                    prediction_target = "P3" if self.scenario_name == "scenario_12_22" else "P2"
                     return self._request(
                         "USE_SKILL",
                         {
                             "window_id": view["action_window"],
                             "instance_id": available[22]["instance_id"],
                             "skill_parameters": {
-                                "target_player_id": "P2",
+                                "target_player_id": prediction_target,
                                 "card": {"suit": "Spades", "rank": prediction_rank},
                             },
                         },
@@ -446,7 +514,7 @@ class ScenarioBotPolicy(BotPolicy):
                         {
                             "window_id": view["action_window"],
                             "instance_id": available[25]["instance_id"],
-                            "skill_parameters": {"target_player_id": "P2"},
+                            "skill_parameters": {"target_player_id": targets[0]["player_id"]},
                         },
                         view,
                         include_state_revision=False,
@@ -509,7 +577,7 @@ class ScenarioBotPolicy(BotPolicy):
                     view,
                     include_state_revision=False,
                 )
-            if self.scenario_name == "scenario_24" and 24 in available:
+            if self.scenario_name in {"scenario_24", "scenario_all_multipliers"} and 24 in available:
                 return self._request(
                     "USE_SKILL",
                     {"window_id": view["action_window"], "instance_id": available[24]["instance_id"], "skill_parameters": {}},

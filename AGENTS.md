@@ -9,7 +9,7 @@ features are separate phases and must not be implemented prematurely.
 
 ## Current Development Phase
 
-Phase 0, Phase 1A, Phase 1B, Phase 1C, Phase 2, Phase 3, Phase 4A, Phase 4B, Phase 4C, Phase 5, Phase 5.1, Phase 5.2, Phase 5.3, Phase 6A, Phase 6B, Phase 7A-1, Phase 7A-2, Phase 7B-1, Phase 7B-2, and Phase 7C are implemented. Phase 8 has not started:
+Phase 0, Phase 1A, Phase 1B, Phase 1C, Phase 2, Phase 3, Phase 4A, Phase 4B, Phase 4C, Phase 5, Phase 5.1, Phase 5.2, Phase 5.3, Phase 6A, Phase 6B, Phase 7A-1, Phase 7A-2, Phase 7B-1, Phase 7B-2, Phase 7C, and Phase 7D are implemented. Phase 8 has not started:
 
 - Phase 0: repository baseline, requirements/runtime check, and documentation.
 - Phase 1A: deal reset, 52-card integrity checks, injectable randomness, and
@@ -83,6 +83,11 @@ Phase 0, Phase 1A, Phase 1B, Phase 1C, Phase 2, Phase 3, Phase 4A, Phase 4B, Pha
   seat-only swaps, POST_ROUND seat handling, PlayerView eligibility state,
   Bot support, trusted scenarios, and TCP coverage. All 25 skill definitions
   now have production handlers; Phase 8 GUI work has not started.
+- Phase 7D: completed the final 25-skill rules, lifecycle, privacy, TCP, and
+  conservation audit. Fixed skill 12 card lifecycle timing, trusted scenario
+  reward ownership, and private event delivery when the bounded event ring is
+  truncated at round end. Added the 82-scenario TCP audit and regression tests;
+  no new gameplay skill or GUI work was introduced.
 
 Current boundaries:
 
@@ -105,7 +110,7 @@ Current boundaries:
   internal operations; clients cannot invoke them as ordinary actions.
 - Phase 5 is opt-in through `skills_enabled` or the `--skills` development
   switch. The default game remains the original no-skill game.
-- Phase 7C does not begin GUI work. The default no-skill game remains
+- Phase 7D does not begin GUI work. The default no-skill game remains
   unchanged, and trusted scenario setup is not exposed as a remote action.
 - External three-Bot play attached to a human has no automatic whole-game
   deadline by default. Finite deadlines remain available for four-Bot stress
@@ -187,8 +192,10 @@ API and per-player View; cross-computer LAN validation remains deferred.
 18. Phase 7B-1: cards 14, 19, and 21 (implemented).
 19. Phase 7B-2: cards 15, 18, 23, and 24 (implemented).
 20. Phase 7C: cards 12, 22, and 25 (implemented; 25/25 skill handlers).
-21. Phase 8: formal GUI (not started).
-22. Phase 9: packaging, cross-computer LAN playtest, balancing, and polish.
+21. Phase 7D: final 25-skill audit, TCP/privacy/conservation regression, and
+    documentation (implemented).
+22. Phase 8: formal GUI (not started).
+23. Phase 9: packaging, cross-computer LAN playtest, balancing, and polish.
 
 Do not implement later phases prematurely. V4.1 rules marked as pending
 confirmation must remain pending; do not silently turn recommendations into
