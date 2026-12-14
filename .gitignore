@@ -8,6 +8,7 @@ __pycache__/
 
 # pytest
 .pytest_cache/
+artifacts/phase8c1/tcp/
 .coverage
 htmlcov/
 
@@ -16,6 +17,9 @@ htmlcov/
 *.tmp
 *.swp
 *.swo
+
+# Generated Phase 8A preview screenshots
+preview_output/
 *.bak
 
 # Environment variables / secrets

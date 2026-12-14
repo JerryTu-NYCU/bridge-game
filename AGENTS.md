@@ -9,7 +9,7 @@ features are separate phases and must not be implemented prematurely.
 
 ## Current Development Phase
 
-Phase 0, Phase 1A, Phase 1B, Phase 1C, Phase 2, Phase 3, Phase 4A, Phase 4B, Phase 4C, Phase 5, Phase 5.1, Phase 5.2, Phase 5.3, Phase 6A, Phase 6B, Phase 7A-1, Phase 7A-2, Phase 7B-1, Phase 7B-2, Phase 7C, and Phase 7D are implemented. Phase 8 has not started:
+Phase 0, Phase 1A, Phase 1B, Phase 1C, Phase 2, Phase 3, Phase 4A, Phase 4B, Phase 4C, Phase 5, Phase 5.1, Phase 5.2, Phase 5.3, Phase 6A, Phase 6B, Phase 7A-1, Phase 7A-2, Phase 7B-1, Phase 7B-2, Phase 7C, Phase 7D, Phase 8A, Phase 8A.1, Phase 8B, Phase 8C, Phase 8C.1, Phase 8D, and Phase 8E are implemented. Phase 8F has not started:
 
 - Phase 0: repository baseline, requirements/runtime check, and documentation.
 - Phase 1A: deal reset, 52-card integrity checks, injectable randomness, and
@@ -82,12 +82,42 @@ Phase 0, Phase 1A, Phase 1B, Phase 1C, Phase 2, Phase 3, Phase 4A, Phase 4B, Pha
   resolution after REPLAY_CARD, special duel comparison, activation-sequence
   seat-only swaps, POST_ROUND seat handling, PlayerView eligibility state,
   Bot support, trusted scenarios, and TCP coverage. All 25 skill definitions
-  now have production handlers; Phase 8 GUI work has not started.
+  now have production handlers; Phase 8A preview work is tracked separately.
 - Phase 7D: completed the final 25-skill rules, lifecycle, privacy, TCP, and
   conservation audit. Fixed skill 12 card lifecycle timing, trusted scenario
   reward ownership, and private event delivery when the bounded event ring is
   truncated at round end. Added the 82-scenario TCP audit and regression tests;
   no new gameplay skill or GUI work was introduced.
+- Phase 8A/8A.1: added a Pygame read-only overhead table preview, reusable
+  card and skill-card widgets, a PlayerView-shaped adapter, logical-canvas
+  scaling and mouse coordinate conversion, ten offline preview scenes,
+  headless PNG output, centralized table collision geometry, CJK/Latin text
+  wrapping, bounded skill tooltips, and GUI regression tests. Phase 8B adds a
+  non-blocking TCP session, existing ActionRequest translation, and a
+  one-human/three-Bot demo while preserving these layout primitives.
+- Phase 8C: adds server-order-preserving adaptive hand rectangles, overlap-aware
+  hover and hit testing, mouse confirmation controls for bidding/cards/skills,
+  shared data-driven skill parameter schemas, private history and result panels,
+  and trusted `--scenario` GUI demo selection. It does not add gameplay rules or
+  a second state store; the legacy text field is debug-only.
+- Phase 8C.1: stabilizes the GUI TCP path after real mouse-play reproduction,
+  removes Flash presentation-only fields from outgoing skill/card payloads,
+  aligns 06/09 authorized target keys, makes the Lobby regression independent
+  of concurrent JOIN ordering, and verifies all 25 skills through real TCP GUI
+  interaction with external Bots.
+- Phase 8D: adds a presentation-only, delta-time animation layer for card
+  motion, trick wins, reshuffles, exchanges, skill feedback, round results and
+  TCP event notifications. It supports normal/fast/off modes, explicit event
+  de-duplication, duplicate-PlayerView-safe card motions, and keeps Flash
+  privacy and all gameplay authority in the existing PlayerView/Action API
+  boundary. It does not add rules, a second state model, blocking waits, or
+  Phase 8E features.
+- Phase 8E: adds a single-window `SceneManager`, main menu, GUI-owned
+  host/join/practice Session lifecycle, TCP-driven Lobby, LAN bind display,
+  local settings persistence, 25-card gallery, rules page, in-game menu,
+  result and disconnect scenes. It reuses the existing Server, NetworkClient,
+  Bot Client, PlayerView, Action API, and TableScene; it does not add a
+  protocol, engine, game-state store, reconnect system, or gameplay rule.
 
 Current boundaries:
 
@@ -96,9 +126,13 @@ Current boundaries:
 - Phase 3 supplies a localhost socket server/client and protocol; Phase 4A
   also supports explicitly requested `0.0.0.0` LAN binding. This remains a
   prototype and has not been tested across separate computers.
-- No GUI framework is selected or implemented.
-- No LAN discovery, authentication, reconnect protocol, persistence, spectator
-  mode, or GUI is implemented. No system firewall, WSL, router, or network
+- Pygame is used for the offline preview, the Phase 8B/8C network GUI adapter,
+  the Phase 8D presentation-only animation layer, and the Phase 8E application
+  shell;
+  it still never owns authoritative game state or game rules.
+- No LAN discovery, authentication, reconnect protocol, game-state persistence,
+  spectator mode, or Phase 8F polish is implemented. Phase 8E only persists
+  local presentation settings. No system firewall, WSL, router, or network
   configuration is changed by the project.
 - Bots are development/test tools only; they are not formal AI opponents and
   never take over a disconnected player.
@@ -110,8 +144,9 @@ Current boundaries:
   internal operations; clients cannot invoke them as ordinary actions.
 - Phase 5 is opt-in through `skills_enabled` or the `--skills` development
   switch. The default game remains the original no-skill game.
-- Phase 7D does not begin GUI work. The default no-skill game remains
-  unchanged, and trusted scenario setup is not exposed as a remote action.
+- Phase 8B/8C GUI network mode is an adapter over the existing TCP Client and
+  PlayerView protocol. The default no-skill game remains unchanged, and
+  trusted scenario setup is not exposed as a remote action.
 - External three-Bot play attached to a human has no automatic whole-game
   deadline by default. Finite deadlines remain available for four-Bot stress
   tests. A rejected Action must be followed by an authorized PlayerView
@@ -194,8 +229,20 @@ API and per-player View; cross-computer LAN validation remains deferred.
 20. Phase 7C: cards 12, 22, and 25 (implemented; 25/25 skill handlers).
 21. Phase 7D: final 25-skill audit, TCP/privacy/conservation regression, and
     documentation (implemented).
-22. Phase 8: formal GUI (not started).
-23. Phase 9: packaging, cross-computer LAN playtest, balancing, and polish.
+22. Phase 8A: Pygame GUI foundation and offline previews (implemented).
+23. Phase 8A.1: GUI geometry, text layout, tooltips, and resize fixes (implemented).
+24. Phase 8B: network GUI vertical slice over TCP and one-human/three-Bot demo
+    (implemented).
+25. Phase 8C: adaptive hand layout, mouse-first controls, shared skill
+    selectors, private-history/result panels, and trusted scenario GUI entry
+    (implemented).
+26. Phase 8C.1: GUI TCP stability, 25-skill mouse matrix, and regression audit
+    (implemented).
+27. Phase 8D: non-blocking GUI animation layer, TCP event feedback, animation
+    modes, preview artifacts, and regression/integration audit (implemented).
+28. Phase 8E: main menu, GUI-owned LAN room/session flow, practice mode,
+    settings, gallery, rules, result and disconnect scenes (implemented).
+29. Phase 9: packaging, cross-computer LAN playtest, balancing, and polish.
 
 Do not implement later phases prematurely. V4.1 rules marked as pending
 confirmation must remain pending; do not silently turn recommendations into

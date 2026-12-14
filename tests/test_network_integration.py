@@ -62,9 +62,13 @@ def test_four_players_join_and_fifth_is_rejected():
         fifth = NetworkClient(port=server.port, name="E").connect()
         rejected = fifth.wait_for_type("JOIN_REJECTED", timeout=5)
         assert rejected["payload"]["error_code"] == "ROOM_FULL"
-        assert [client.latest_view["player_id"] for client in clients] == [
+        # TCP accept/JOIN handling is concurrent with the caller's sequential
+        # connect loop.  The session list is therefore not a contract that
+        # client object order maps to Player ID order.  Verify the authoritative
+        # identity set instead; seat/ID assignment itself remains server-owned.
+        assert {client.latest_view["player_id"] for client in clients} == {
             "P1", "P2", "P3", "P4"
-        ]
+        }
     finally:
         if fifth is not None:
             fifth.close()

@@ -1,11 +1,12 @@
 # Bridge Game
 
-目前版本是四人、兩隊、四輪的 Bridge-inspired 遊戲，保留既有 Bidding、合約、跟牌、13 墩與自訂計分規則。Phase 0–5.3、6A、6B、7A-1、7A-2、7B-1、7B-2、7C 與 7D 核心稽核已完成；目前 25/25 種正式功能牌皆有 Server handler：01–25（第 13 號有三張實體卡，共 27 張）。Phase 8 正式 GUI 與真正跨電腦 LAN 實測尚未完成。
+目前版本是四人、兩隊、四輪的 Bridge-inspired 遊戲，保留既有 Bidding、合約、跟牌、13 墩與自訂計分規則。Phase 0–5.3、6A、6B、7A-1、7A-2、7B-1、7B-2、7C 與 7D 核心稽核已完成；目前 25/25 種正式功能牌皆有 Server handler：01–25（第 13 號有三張實體卡，共 27 張）。Phase 8A/8A.1、8B、8C、8C.1、8D 及 8E GUI 工作已完成；Phase 8F 尚未開始。
 
 ## 環境與安裝
 
 - Python 3.10 或以上（程式使用現代型別註記；以目前執行環境測試）。
 - 執行測試需要 `pytest`；版本宣告位於 `requirements.txt`。
+- Phase 8A 需要 `pygame==2.6.1`；建議使用下列虛擬環境安裝方式，不會修改系統 Python。
 
 建議使用虛擬環境：
 
@@ -15,7 +16,9 @@ python3 -m venv .venv
 python3 -m pip install -r requirements.txt
 ```
 
-本專案遊戲與 TCP prototype 只使用 Python standard-library；`pytest` 主要供測試使用。
+本專案遊戲與 TCP prototype 只使用 Python standard-library；Pygame 供 Phase 8A–8E GUI 使用。Phase 8E 的主選單、LAN 房間、單人練習、圖鑑、規則頁與設定頁仍只是既有 TCP Client／Server 的 GUI 入口，不擁有遊戲規則。
+
+若 Linux 沒有中文字型，請安裝 Noto CJK（例如 Ubuntu 的 `fonts-noto-cjk`），或以 `BRIDGE_GAME_FONT=/path/to/font.ttf` 指定可顯示繁中的字型。GUI 會依序尋找環境變數、常見 CJK 字型及 DejaVu fallback。
 
 ## 啟動遊戲
 
@@ -44,7 +47,7 @@ python3 -m bridge_game.network.client --host 127.0.0.1 --port 8765 --name Dave
 
 這個 prototype 使用 Python standard-library TCP socket、每行一個 UTF-8 JSON message，預設 port 為 8765。Server 維護唯一的 `GameEngine`，以固定 `P1`–`P4` session 綁定身份，並自動推進四輪；client 只提交 `ActionRequest`、接收自己的 `PLAYER_VIEW` 與授權事件。第五個連線會收到 `ROOM_FULL`。Lobby 階段斷線會釋放名額；遊戲開始後斷線會廣播 `GAME_ABORTED`，目前沒有 reconnect 或 AI 接管。
 
-Phase 3 僅驗證同一台機器上的 `127.0.0.1` 連線。尚未提供 LAN discovery、身份驗證、重連、觀戰、持久化或 GUI；要給其他電腦連線仍需後續 Phase 4 的安全與部署工作。
+Phase 3 僅驗證同一台機器上的 `127.0.0.1` 連線；目前仍沒有 LAN discovery、身份驗證、重連或觀戰。Phase 4A 提供 LAN bind 準備，Phase 8E 提供 GUI 房間入口，但跨電腦正式可達性仍待 Phase 9 驗證。
 
 ## Phase 4A LAN bind 準備
 
@@ -127,6 +130,121 @@ Network Terminal 已恢復原始單機版的俯瞰式四方牌桌風格，但資
 畫面固定由上而下包含遊戲資訊、叫牌紀錄、隊伍分數／墩數、中央俯瞰式牌桌、自己的普通手牌、自己的功能牌、公開獎勵／效果、最近事件及操作提示。牌桌沿用原始單機 `TerminalTableRenderer` 的上／左／右／下配置與中央牌區；左右玩家以窄欄位顯示座位、隊伍、手牌數及分數，避免推歪中央牌桌。自己的手牌依花色分組，牌面上方顯示操作編號，下方顯示 `*` 合法標記。
 
 TTY 會使用標準 ANSI 清屏回到畫面頂端；輸入進行中暫緩刷新，避免 Bot 行動覆蓋玩家正在輸入的內容；非互動輸出則使用純文字 fallback。Renderer 不接觸完整 `GameState`、`Round`、`Trick`、`Player` 或 `SkillPool`，也不實作任何技能效果。
+
+## Phase 8A Pygame GUI 基礎預覽
+
+Phase 8A/8A.1 建立可獨立執行的 Pygame 牌桌預覽，不建立第二套遊戲狀態。`TableScene` 只消費序列化 `PlayerView` 形狀的資料；8A.1 另以集中式幾何避免玩家面板與中央牌區重疊，並加入繁中／英文共用換行及邊界 Tooltip。Phase 8B 的 `GuiNetworkSession` 將既有 `NetworkClient` 的 socket 接收放到背景 thread，主迴圈只輪詢最新 `PLAYER_VIEW`，並由 `GuiActionController` 將點擊／鍵盤輸入轉成既有 `ActionRequest`。
+
+安裝及啟動 GUI：
+
+```bash
+. .venv/bin/activate
+python -m pip install -r requirements.txt
+python -m bridge_game.gui --preview normal
+```
+
+預覽視窗使用 1280×720 邏輯畫布，支援 1600×900、1920×1080 等可縮放視窗；F1–F10 可切換 `normal`、`skill_selection`、`bidding`、`flash`、`shuffled`、`public_cards`、`replay`、`duel`、`swapped_seats`、`round_result`。無顯示器環境可產生真實 Pygame PNG：
+
+```bash
+SDL_VIDEODRIVER=dummy ./.venv/bin/python -m bridge_game.gui \
+  --preview flash --headless --screenshot preview_output/flash.png
+```
+
+完整產生十張預覽圖可使用：
+
+```bash
+SDL_VIDEODRIVER=dummy ./.venv/bin/python -c \
+  "from pathlib import Path; from bridge_game.gui.preview import PREVIEW_NAMES; from bridge_game.gui.app import save_preview; root=Path('preview_output'); [save_preview(name, root / f'{name}.png') for name in PREVIEW_NAMES]"
+```
+
+### Phase 8B/8C Network GUI
+
+連接已經啟動的 Server：
+
+```bash
+python3 -m bridge_game.network.server --host 127.0.0.1 --port 8765 --skills
+./.venv/bin/python -m bridge_game.gui --connect --host 127.0.0.1 --port 8765 --name Alice
+```
+
+一鍵啟動本機 Server、GUI 真人及三個 Bot（技能模式）：
+
+```bash
+./.venv/bin/python -m bridge_game.gui --demo --skills --name Alice --seed 42
+```
+
+無技能 demo 移除 `--skills`。GUI 只使用伺服器授權的 `PLAYER_VIEW`；Phase 8C 的正常路徑由滑鼠按鈕完成，舊文字欄只在 `--debug-controls` 下顯示。Server 拒絕操作時會保留目前牌桌並等待下一個授權 View，不會由 GUI 自行修改遊戲狀態。
+
+Phase 8C 將正常遊戲操作改為滑鼠優先：手牌會依手牌數自適應排列，重疊時按可見層命中；第一次點牌只選取，右側按鈕確認出牌。叫牌、Pass、Skip、功能牌、目標、花色、合約、交換張數、05 秘密多選、Flash 白牌及 REPLAY_CARD 都由授權 View 產生的按鈕完成。文字指令欄預設隱藏，只能用 `--debug-controls` 作為除錯 fallback。
+
+### Phase 8C.1 GUI 穩定化驗收
+
+Phase 8C.1 修正了兩類真實 TCP GUI 問題：Lobby 測試不再假設並行 JOIN 的 client list 順序；GUI 的技能 Action payload 不會把 Flash 的 `legal` 顯示欄位誤送回 Server，06／09 的授權目標鍵也與 PlayerView 一致。所有 25 張技能均以真正 TCP Server、GUI 滑鼠事件及三個外接 Bot 完成至少一次矩陣測試。
+
+GUI demo 指令：
+
+```bash
+./.venv/bin/python -m bridge_game.gui --demo --name Alice --seed 42
+./.venv/bin/python -m bridge_game.gui --demo --skills --name Alice --seed 42
+./.venv/bin/python -m bridge_game.gui --demo --skills --scenario scenario_15_05 --name Alice
+```
+
+實際 TCP GUI 截圖輸出於 `artifacts/phase8c1/tcp/`；該目錄中的畫面由 TCP `PLAYER_VIEW` 驅動的 Pygame renderer 產生，不是離線 fixture。完整 25 張技能情境仍可使用 `bridge_game.testing.scenarios.SCENARIOS` 的 trusted `--scenario` 入口，遠端 Client 不能注入狀態。
+
+GUI 技能情境可由既有 trusted scenario hook 啟動；遠端 Client 不能注入情境：
+
+```bash
+./.venv/bin/python -m bridge_game.gui --demo --skills --scenario scenario_15 --name Alice
+./.venv/bin/python -m bridge_game.gui --demo --skills --scenario scenario_20_target --name Alice
+./.venv/bin/python -m bridge_game.gui --demo --skills --scenario scenario_07 --name Alice
+```
+
+`--scenario` 可使用 `bridge_game.testing.scenarios.SCENARIOS` 中的既有情境（包含 25 張技能的代表組合）；它只適用本機 `--demo --skills`，不會改變正式牌庫或 Server 規則。牌海與輪末結果由 PlayerView 授權後以可關閉面板顯示，滑鼠滾輪可捲動技能列及牌海。
+
+### Phase 8D GUI 非阻塞視覺動畫
+
+Phase 8D 的動畫是獨立於遊戲規則的 presentation layer。動畫只由 GUI 收到的授權 `PLAYER_VIEW`、`EVENT`、`ACTION_RESULT` 觸發；Server、GameEngine、Action API、PlayerView 隱私隔離及滑鼠命中判定不會被動畫改寫。主迴圈使用實際 delta time 推進，不使用 `sleep()` 或阻塞等待；網路接收仍由 `GuiNetworkSession` 的背景接收執行緒處理。
+
+動畫速度可用 `normal`、`fast` 或 `off`。`off` 仍保留全部操作及遊戲功能，只略過視覺動畫；Flash 的白牌隱私遮蔽仍由授權 PlayerView 控制，不會因關閉動畫而取消。
+
+```bash
+# 一真人加三 Bot：正常動畫
+./.venv/bin/python -m bridge_game.gui --demo --skills --name Alice --seed 42 --animation-speed normal
+
+# 快速檢查或自動化觀察
+./.venv/bin/python -m bridge_game.gui --demo --skills --name Alice --seed 42 --animation-speed fast
+
+# 關閉動畫但保留完整滑鼠操作
+./.venv/bin/python -m bridge_game.gui --demo --skills --name Alice --seed 42 --animation-speed off
+
+# 離線產生實際 Pygame 動畫預覽
+SDL_VIDEODRIVER=dummy ./.venv/bin/python -m bridge_game.gui \
+  --preview normal --animation-preview play_card --headless \
+  --screenshot artifacts/phase8d/animations/play_card.png
+```
+
+Phase 8D 的共用元件位於 `bridge_game/gui/animations/`：包含 delta-time `Tween`、`Sequence`、`Parallel`、卡牌移動、Pulse、通知提示及動畫模式管理。所有 25 張技能均有不洩漏秘密參數的通用視覺提示；Flash、05 交換、04 重洗、20 重出、16/25 座位交換等效果不以 Client 私有資料重建規則。
+
+十種既有預覽仍可用 F1–F10 切換；Phase 8D 產生的預覽截圖位於 `artifacts/phase8d/previews/`，動畫預覽位於 `artifacts/phase8d/animations/`。真實 TCP GUI 驗收包含 3 場無技能、10 場技能、fast 1 場及 off 1 場完整滑鼠遊戲。
+
+### Phase 8E GUI 應用程式入口與房間流程
+
+直接啟動正式 GUI 主選單：
+
+```bash
+./.venv/bin/python -m bridge_game.gui
+```
+
+主選單可以使用滑鼠建立 LAN 房間、加入房間、進入單人練習、閱讀規則、查看 25 張功能牌圖鑑、調整設定或離開。建立房間會以 `0.0.0.0` 啟動既有 Server，房主自己的 GUI Client 透過 loopback 加入；加入房間只關閉自己的 Client，不會停止外部 Server。單人練習會啟動既有 localhost Server 與三個 Bot，並在返回主選單時清理這些資源。
+
+也保留 Phase 8A–8D 的開發入口：
+
+```bash
+./.venv/bin/python -m bridge_game.gui --demo --skills --name Alice --seed 42
+./.venv/bin/python -m bridge_game.gui --connect --host 192.168.1.20 --port 8765 --name Alice
+./.venv/bin/python -m bridge_game.gui --demo --skills --scenario scenario_15_05 --name Alice
+```
+
+設定保存於平台使用者設定目錄（Linux 預設 `~/.config/bridge_game/settings.json`；可用 `BRIDGE_GAME_SETTINGS_PATH` 覆蓋測試路徑），只保存名稱、視窗、動畫／Bot 速度與上次房主地址，不保存 GameState 或私人牌面。Phase 8E 截圖位於 `artifacts/phase8e/`；`tcp-lobby.png` 是短暫 localhost TCP Server 驅動的 Lobby 畫面，其餘頁面是離線 GUI Renderer 截圖。
 
 ## Phase 5 功能牌共用架構
 
@@ -292,16 +410,19 @@ git diff --check
 - Phase 5.2：Network Terminal 俯瞰式牌桌、相對玩家視角、固定畫面刷新及技能三選一顯示，已完成。
 - Phase 5.2 連線穩定性修正：外接真人模式不再套用自動化整場 timeout；拒絕 Action 後補送 PlayerView，並加入可選 TCP 斷線診斷與慢速真人替代 Client 測試。
 - Phase 6A/6B/7A-1/7A-2/7B-1/7B-2/7C：25/25 種技能皆已完成 Server handler、Action API、PlayerView 與必要 Bot/情境測試；技能池仍為 27 張實體卡。
-- 跨電腦 LAN：尚未實測；目前只驗證 localhost TCP 與可用的 LAN bind 設定。
-- GUI：尚未實作。
+- 跨電腦 LAN：尚未實測；目前已驗證 GUI 建立 `0.0.0.0` LAN bind、localhost TCP 房間流程與提示用的 LAN IPv4 探測，但未宣稱任何跨電腦地址可達。
+- Phase 8A/8A.1：已完成 Pygame 俯瞰式牌桌基礎、卡牌／技能牌元件、PlayerView adapter、固定邏輯畫布縮放、滑鼠座標轉換、F1–F10 預覽場景、集中式牌桌幾何、技能牌自動換行／Tooltip、headless PNG 輸出與 GUI regression tests。
+- Phase 8B/8C：已加入非阻塞 `GuiNetworkSession`、`GuiActionController`、真正 TCP `PLAYER_VIEW`／`EVENT`／`ACTION_RESULT` 接收、`--demo` 一真人加三 Bot 啟動入口、自適應 13 張手牌、重疊命中測試、滑鼠優先叫牌／出牌／技能參數面板、私人牌海／輪末面板，以及既有 trusted scenario 的 `--scenario` GUI 入口。
+- Phase 8D：已完成不阻塞的 delta-time 動畫、事件回饋、normal／fast／off 模式與視覺回歸。
+- Phase 8E：已完成 `SceneManager`、主選單、建立／加入房間、TCP Lobby、單人練習、設定持久化、25 張功能牌圖鑑、規則頁、遊戲內選單、最終結果／斷線頁及 Session 資源清理；新增 9 項 Phase 8E 應用程式／TCP 測試。
 - Phase 7A-1：已完成五張代表卡及其共用窗口、資訊隔離、Bot、指定情境與 TCP Integration Test。
 - Phase 7A-2：已完成 04、06、09；包含普通牌原子重洗、限時公開手牌、Server 管理的亂序顯示、Bot、指定情境與回歸測試。
 - Phase 7B-1：已完成 14、19、21；包含合約王牌與本墩實際王牌分離、固定 Player ID 連勝追蹤、延遲首引權轉移、首引花色的 Server 強制驗證、DISC 組合、Bot、指定情境與 TCP Integration Test。
 - Phase 7B-2：已完成 15 Flash、18 預言家、23 偶偶偶、24 奇奇奇；包含 PRE_BIDDING、最終牌奇偶判定、四倍率 Decimal 結算、Flash Server opaque token、TCP PlayerView 資訊隔離、Bot 與指定情境 TCP Integration Test。
-- Phase 7C：已完成 12 誅伏賜死、22 傑傑傑、25 乾坤大挪移；包含共用贏墩資格集合、特殊決鬥比較、20 重出後最終牌預測、16/25 activation sequence、輪末座位交換、PlayerView 與 TCP 情境測試。正式 GUI 尚未開始。
-- Phase 7D：完成 25 張技能的規則、生命周期、資訊隔離、TCP 與守恆稽核。修正 12 在墩結束前過早回收、受信任情境的 REWARD 所有權，以及私人事件環形緩衝區在輪末漏送事件的問題；補充 82 個指定情境的完整 TCP 回歸與 7D regression tests。Phase 8 正式 GUI 尚未開始。
+- Phase 7C：已完成 12 誅伏賜死、22 傑傑傑、25 乾坤大挪移；包含共用贏墩資格集合、特殊決鬥比較、20 重出後最終牌預測、16/25 activation sequence、輪末座位交換、PlayerView 與 TCP 情境測試。
+- Phase 7D：完成 25 張技能的規則、生命周期、資訊隔離、TCP 與守恆稽核。修正 12 在墩結束前過早回收、受信任情境的 REWARD 所有權，以及私人事件環形緩衝區在輪末漏送事件的問題；補充 82 個指定情境的完整 TCP 回歸與 7D regression tests。
 
-已知限制：沒有 reconnect、身份驗證、LAN discovery、持久化、觀戰、正式 AI 接管或正式 GUI；Bot 只用於開發測試。Flash 下 05 私人交換結果目前採「只通知送出／收到張數」的暫定規則；18 全員 Pass 預測仍採暫不允許的暫定規則；部分尚未確認的技能衝突順序仍集中保留為暫定規則。V4.1 其他尚未確認的規則仍維持待確認。
+已知限制：沒有 reconnect、身份驗證、LAN discovery、觀戰或正式 AI 接管；Phase 8E 的持久化只限本機 GUI 偏好設定，沒有遊戲狀態保存。GUI 仍是向量繪製，沒有大型美術重製、安裝程式或跨電腦 LAN 正式驗收。部分極複雜技能參數仍依授權 View 顯示的候選值操作；Bot 只用於開發測試。Flash 下 05 私人交換結果目前採「只通知送出／收到張數」的暫定規則；18 全員 Pass 預測仍採暫不允許的暫定規則；部分尚未確認的技能衝突順序仍集中保留為暫定規則。V4.1 其他尚未確認的規則仍維持待確認。
 
 ## 執行測試
 
@@ -340,6 +461,7 @@ python3 -m pytest -q
 - `bridge_game/testing/bot_client.py`：沿用 `NetworkClient` 的開發用 Bot Client 與執行結果紀錄。
 - `bridge_game/testing/simulation.py`：三 Bot 外接模式、四 Bot 自動遊戲與多場 Stress Test CLI。
 - `bridge_game/testing/scenarios.py`：受信任的 Phase 6A/6B/7A-1/7A-2/7B-1 指定技能情境與真人加三 Bot 啟動工具。
+- `bridge_game/gui/`：Phase 8A–8D 牌桌、PlayerView adapter、滑鼠操作與動畫元件，以及 Phase 8E 的 `SceneManager`、主選單／房間／Lobby／設定／圖鑑／規則／結果 Scene、`GuiGameSession` 與本機設定保存。
 - `tests/`：核心規則、計分、Terminal 與 Game Engine 測試。
 
 `GameEngine` 不依賴 `input()`、`print()` 或 Terminal，可由程式直接提交 bid、Pass、play-card、座位交換與隊伍交換操作。外部玩家操作應使用 `handle_action(authenticated_player_id, ActionRequest)`；座位／隊伍交換仍是受信任的內部操作，不是 Client Action。`GameState` 是目前座位映射與隊伍成員的唯一真實來源；`Player.position` 是相容用的唯讀投影。`TerminalGame` 透過同一套 Action API 提交正常叫牌、Pass 與出牌。
@@ -366,4 +488,4 @@ python3 -m pytest -q
 
 ## 開發規範
 
-請先閱讀 `AGENTS.md`。目前 Phase 4A LAN bind 準備、Phase 4B 開發用 Bot／Stress Test、Phase 4C Network Terminal 四方形牌桌、Phase 5 功能牌共用架構及 Phase 6A–7C 技能效果已完成；真正跨電腦 LAN 實測及正式 GUI 仍待後續階段驗證。不可把 Bot 當成正式 AI 或 Reconnect。
+請先閱讀 `AGENTS.md`。目前 Phase 4A LAN bind 準備、Phase 4B 開發用 Bot／Stress Test、Phase 4C Network Terminal 四方形牌桌、Phase 5 功能牌共用架構、Phase 6A–7D 技能效果、Phase 8A–8D GUI 與 Phase 8E 應用程式入口已完成；真正跨電腦 LAN 實測、身份驗證、重連仍未完成。不可把 Bot 當成正式 AI 或 Reconnect，也不要開始 Phase 8F。

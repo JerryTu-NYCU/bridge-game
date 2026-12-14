@@ -1,0 +1,156 @@
+"""Ownership and lifecycle boundary for GUI-launched network games."""
+
+from dataclasses import dataclass
+import queue
+import random
+import threading
+
+from bridge_game.gui.network import GuiNetworkSession
+from bridge_game.network.server import GameServer, detect_lan_ipv4_addresses
+from bridge_game.testing.scenarios import configure_scenario
+from bridge_game.testing.simulation import run_external_bots
+
+
+@dataclass(frozen=True)
+class SessionInfo:
+    mode: str
+    host: str
+    port: int
+    skills_enabled: bool
+    owns_server: bool
+    owns_bots: bool
+
+
+class GuiGameSession:
+    """Own exactly the resources started by this GUI instance.
+
+    The authoritative engine remains inside :class:`GameServer`; this object
+    only groups the existing server, NetworkClient adapter and optional bots so
+    a scene transition can clean them up without affecting an external room.
+    """
+
+    def __init__(self):
+        self.server = None
+        self.client = None
+        self.bot_thread = None
+        self.info = None
+        self._closed = False
+        self._join_thread = None
+        self._join_results = queue.Queue()
+        self._join_cancel = threading.Event()
+        self.connecting = False
+
+    @property
+    def network(self):
+        return self.client
+
+    @property
+    def lobby(self):
+        return self.client.lobby_state if self.client else {}
+
+    @property
+    def lan_addresses(self):
+        if not self.server:
+            return ()
+        return detect_lan_ipv4_addresses()
+
+    def host_room(self, name, port=8765, skills_enabled=False):
+        self.close()
+        server = GameServer(host="0.0.0.0", port=int(port), skills_enabled=skills_enabled).start()
+        self.server = server
+        # A local host client uses loopback; the listener remains LAN-capable.
+        self.client = GuiNetworkSession(host="127.0.0.1", port=server.port, name=name).connect()
+        self.info = SessionInfo("host", "0.0.0.0", server.port, bool(skills_enabled), True, False)
+        self._closed = False
+        return self
+
+    def join_room(self, host, port, name):
+        self.close()
+        self.client = GuiNetworkSession(host=host, port=int(port), name=name).connect(timeout=5)
+        self.info = SessionInfo("join", host, int(port), False, False, False)
+        self._closed = False
+        return self
+
+    def begin_join(self, host, port, name):
+        """Start a bounded connection attempt away from the Pygame thread."""
+        self.close()
+        self.connecting = True
+        self._join_cancel = threading.Event()
+        self._join_results = queue.Queue()
+
+        def worker():
+            try:
+                client = GuiNetworkSession(host=host, port=int(port), name=name).connect(timeout=5)
+                if self._join_cancel.is_set():
+                    client.close()
+                else:
+                    self._join_results.put((client, None, host, int(port), name))
+            except (ConnectionError, OSError, ValueError) as error:
+                if not self._join_cancel.is_set():
+                    self._join_results.put((None, error, host, int(port), name))
+
+        self._join_thread = threading.Thread(target=worker, name="bridge-game-gui-join", daemon=True)
+        self._join_thread.start()
+
+    def poll_join(self):
+        if not self.connecting:
+            return None
+        try:
+            client, error, host, port, _name = self._join_results.get_nowait()
+        except queue.Empty:
+            return None
+        self.connecting = False
+        self._join_thread = None
+        if error is not None:
+            return error
+        self.client = client
+        self.info = SessionInfo("join", host, port, False, False, False)
+        self._closed = False
+        return True
+
+    def cancel_join(self):
+        self.connecting = False
+        self.close()
+
+    def start_practice(self, name, skills_enabled=False, seed=42, bot_delay=0.15, scenario=None):
+        self.close()
+        setup = None
+        if scenario:
+            setup = lambda engine: configure_scenario(engine, scenario)
+        server = GameServer(
+            host="127.0.0.1", port=0, random_source=random.Random(seed),
+            skills_enabled=skills_enabled, scenario_setup=setup,
+        ).start()
+        self.server = server
+        self.client = GuiNetworkSession(host="127.0.0.1", port=server.port, name=name).connect()
+        speed_delay = max(0.0, float(bot_delay))
+        self.bot_thread = threading.Thread(
+            target=run_external_bots,
+            kwargs={
+                "host": "127.0.0.1", "port": server.port, "bot_count": 3,
+                "seed": seed, "action_delay": speed_delay, "timeout": None,
+            },
+            name="bridge-game-practice-bots", daemon=True,
+        )
+        self.bot_thread.start()
+        self.info = SessionInfo("practice", "127.0.0.1", server.port, bool(skills_enabled), True, True)
+        self._closed = False
+        return self
+
+    def close(self):
+        if self._closed and self.server is None and self.client is None:
+            return
+        client, server, bots = self.client, self.server, self.bot_thread
+        self._join_cancel.set()
+        self.client = None
+        self.server = None
+        self.bot_thread = None
+        self.info = None
+        self._closed = True
+        self.connecting = False
+        if client is not None:
+            client.close()
+        if server is not None:
+            server.stop()
+        if bots is not None and bots is not threading.current_thread():
+            bots.join(timeout=2)
