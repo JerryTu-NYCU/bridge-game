@@ -9,7 +9,7 @@ features are separate phases and must not be implemented prematurely.
 
 ## Current Development Phase
 
-Phase 0, Phase 1A, Phase 1B, Phase 1C, Phase 2, Phase 3, Phase 4A, Phase 4B, Phase 4C, Phase 5, Phase 5.1, Phase 5.2, Phase 5.3, Phase 6A, Phase 6B, Phase 7A-1, Phase 7A-2, Phase 7B-1, Phase 7B-2, Phase 7C, Phase 7D, Phase 8A, Phase 8A.1, Phase 8B, Phase 8C, Phase 8C.1, Phase 8D, and Phase 8E are implemented. Phase 8F has not started:
+Phase 0, Phase 1A, Phase 1B, Phase 1C, Phase 2, Phase 3, Phase 4A, Phase 4B, Phase 4C, Phase 5, Phase 5.1, Phase 5.2, Phase 5.3, Phase 6A, Phase 6B, Phase 7A-1, Phase 7A-2, Phase 7B-1, Phase 7B-2, Phase 7C, Phase 7D, Phase 8A, Phase 8A.1, Phase 8B, Phase 8C, Phase 8C.1, Phase 8D, Phase 8E, Phase 8F.1, and Phase 8F.1.1 are implemented. Phase 8F.2, 8F.3, and later phases have not started:
 
 - Phase 0: repository baseline, requirements/runtime check, and documentation.
 - Phase 1A: deal reset, 52-card integrity checks, injectable randomness, and
@@ -118,6 +118,19 @@ Phase 0, Phase 1A, Phase 1B, Phase 1C, Phase 2, Phase 3, Phase 4A, Phase 4B, Pha
   result and disconnect scenes. It reuses the existing Server, NetworkClient,
   Bot Client, PlayerView, Action API, and TableScene; it does not add a
   protocol, engine, game-state store, reconnect system, or gameplay rule.
+- Phase 8F.1: adds a replaceable, cwd-independent `AssetManager`, JSON asset
+  manifest, cached aspect-ratio-aware image loading, diagnostic-once fallback,
+  shared playing-card and skill-card artwork hooks, menu/table visual polish,
+  asset preview sheets, `ASSET_GUIDE.md`, and the asset requirements table.
+  It preserves the vector fallback, PlayerView privacy boundary, TCP actions,
+  and existing animation/event behavior; no gameplay or protocol code is
+  changed.
+- Phase 8F.1.1: fixes the formal `SceneManager` practice path so its
+  `NetworkTableScene` shares the CLI demo's GUI-intent dispatcher, allowing
+  candidate skill selection to reach the existing `SELECT_SKILL` Action API.
+  It also adds consistent skill-selection prompts, a bounded scrollable skill
+  gallery detail panel, and a real `run_application()` plus Pygame Event Queue
+  TCP regression.
 
 Current boundaries:
 
@@ -131,8 +144,9 @@ Current boundaries:
   shell;
   it still never owns authoritative game state or game rules.
 - No LAN discovery, authentication, reconnect protocol, game-state persistence,
-  spectator mode, or Phase 8F polish is implemented. Phase 8E only persists
-  local presentation settings. No system firewall, WSL, router, or network
+  spectator mode, or Phase 8F.2/8F.3 polish is implemented. Phase 8E only
+  persists local presentation settings; Phase 8F.1 only adds optional art
+  loading and presentation fallbacks. No system firewall, WSL, router, or network
   configuration is changed by the project.
 - Bots are development/test tools only; they are not formal AI opponents and
   never take over a disconnected player.
@@ -242,7 +256,13 @@ API and per-player View; cross-computer LAN validation remains deferred.
     modes, preview artifacts, and regression/integration audit (implemented).
 28. Phase 8E: main menu, GUI-owned LAN room/session flow, practice mode,
     settings, gallery, rules, result and disconnect scenes (implemented).
-29. Phase 9: packaging, cross-computer LAN playtest, balancing, and polish.
+29. Phase 8F.1: replaceable assets, visual polish, asset preview tooling, and
+    GUI fallback/resource documentation (implemented).
+30. Phase 8F.1.1: formal-menu practice integration fix, shared GUI intent
+    dispatch, skill-selection prompt consistency, gallery detail scrolling,
+    and end-to-end TCP event-queue regression (implemented).
+31. Phase 8F.2/8F.3: later visual polish and final-art/audio work (not started).
+32. Phase 9: packaging, cross-computer LAN playtest, balancing, and polish.
 
 Do not implement later phases prematurely. V4.1 rules marked as pending
 confirmation must remain pending; do not silently turn recommendations into

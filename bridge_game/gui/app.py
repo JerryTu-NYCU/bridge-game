@@ -6,7 +6,9 @@ import random
 import sys
 import threading
 
-from bridge_game.gui.actions import GuiActionController, GuiInputError
+from bridge_game.gui.actions import GuiActionController, GuiInputError, submit_gui_intent
+from bridge_game.gui.assets import AssetManager
+from bridge_game.gui.asset_preview import render_asset_sheet
 from bridge_game.gui.layout import Viewport
 from bridge_game.gui.network import GuiNetworkSession
 from bridge_game.gui.preview import PREVIEW_NAMES, preview_view
@@ -78,12 +80,17 @@ def build_argument_parser():
     parser.add_argument("--animation-speed", choices=("normal", "fast", "off"), default="normal")
     parser.add_argument("--animation-preview", choices=ANIMATION_PREVIEWS, help="Play one visual-only animation preview")
     parser.add_argument("--menu", action="store_true", help="Open the Phase 8E application menu")
+    parser.add_argument(
+        "--asset-preview",
+        choices=("playing", "skills", "backs", "fallback", "all"),
+        help="Render a replaceable-art asset sheet",
+    )
     return parser
 
 
 def create_scene(pygame_module, preview_name, window_size=LOGICAL_SIZE):
     fonts = FontBook(pygame_module)
-    theme = Theme(font_book=fonts)
+    theme = Theme(font_book=fonts, assets=AssetManager(pygame_module))
     scene = TableScene(pygame_module, theme, fonts)
     scene.set_view(preview_view(preview_name))
     viewport = Viewport(window_size)
@@ -129,6 +136,8 @@ def save_preview(preview_name, path, size=LOGICAL_SIZE):
 
 
 def run(args):
+    if args.asset_preview:
+        return run_asset_preview(args)
     if getattr(args, "menu", False):
         return run_application(args)
     if args.connect or args.demo:
@@ -182,6 +191,41 @@ def run(args):
     return 0
 
 
+def run_asset_preview(args):
+    """Render an artist-facing sheet with the production card widgets."""
+    pygame_module = load_pygame(headless=args.headless or bool(args.screenshot))
+    pygame_module.init()
+    try:
+        fonts = FontBook(pygame_module)
+        theme = Theme(font_book=fonts, assets=AssetManager(pygame_module))
+        logical = render_asset_sheet(pygame_module, theme, args.asset_preview, LOGICAL_SIZE)
+        if args.screenshot:
+            output = Path(args.screenshot)
+            output.parent.mkdir(parents=True, exist_ok=True)
+            pygame_module.image.save(logical, output)
+            print(f"Saved GUI asset preview: {output}")
+            return 0
+        window_size = (max(640, args.width), max(360, args.height))
+        window = pygame_module.display.set_mode(window_size, pygame_module.RESIZABLE)
+        viewport = Viewport(window_size)
+        clock = pygame_module.time.Clock()
+        running = True
+        while running:
+            for event in pygame_module.event.get():
+                if event.type == pygame_module.QUIT:
+                    running = False
+                elif event.type == pygame_module.VIDEORESIZE:
+                    window_size = (max(640, event.w), max(360, event.h))
+                    window = pygame_module.display.set_mode(window_size, pygame_module.RESIZABLE)
+                    viewport = Viewport(window_size)
+            _draw_scaled(pygame_module, window, logical, viewport)
+            pygame_module.display.flip()
+            clock.tick(max(1, args.fps))
+        return 0
+    finally:
+        pygame_module.quit()
+
+
 def _logical_event(pygame_module, event, viewport):
     """Copy an event for the logical canvas without losing its attributes.
 
@@ -219,7 +263,7 @@ def run_application(args):
     window_size = (max(640, settings.window_width), max(360, settings.window_height))
     logical = pygame_module.Surface(LOGICAL_SIZE)
     fonts = FontBook(pygame_module)
-    theme = Theme(font_book=fonts)
+    theme = Theme(font_book=fonts, assets=AssetManager(pygame_module))
     session = GuiGameSession()
     manager = None
     def make_table():
@@ -407,31 +451,8 @@ def run_network(args):
 
 
 def _submit_gui_intent(session, controller, scene, intent):
-    if intent.get("type") == "CLEAR_COMMAND":
-        session.status = "輸入已清除"
-        scene.set_action_status("輸入已清除")
-        return
-    if intent.get("type") in {"SELECT_CARD", "SELECT_SKILL_CARD", "SELECT_TARGET", "SELECT_EXCHANGE_CARD", "CANCEL_SELECTION", "LOCAL_PANEL"}:
-        if intent.get("type") == "CANCEL_SELECTION":
-            scene.modal = None
-            scene.selected_target = None
-            scene.selected_parameters = {}
-        return
-    view = session.latest_view
-    if not view:
-        session.status = "尚未收到伺服器 PlayerView"
-        scene.set_action_status("尚未收到伺服器 PlayerView")
-        return
-    try:
-        action = controller.from_intent(intent, view)
-        if action is not None:
-            session.send_action(action)
-            scene.pending = True
-            scene.command_text = ""
-            scene.set_action_status(session.status)
-    except (GuiInputError, ConnectionError, OSError, ValueError) as error:
-        session.status = f"操作錯誤：{error}"
-        scene.set_action_status(f"操作錯誤：{error}")
+    """Compatibility wrapper retained for existing integration tests."""
+    return submit_gui_intent(session, controller, scene, intent)
 
 
 def main(argv=None):

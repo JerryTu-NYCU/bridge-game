@@ -9,7 +9,9 @@ LOGICAL_SIZE = (1280, 720)
 
 
 @dataclass(frozen=True)
-class Theme:
+class DesignTokens:
+    """Shared visual constants used by every GUI scene and widget."""
+
     background: tuple = (18, 25, 31)
     panel: tuple = (27, 38, 43)
     panel_alt: tuple = (36, 48, 51)
@@ -30,7 +32,14 @@ class Theme:
     radius: int = 10
     small_gap: int = 8
     card_radius: int = 7
+
+
+@dataclass(frozen=True)
+class Theme(DesignTokens):
+    """Presentation theme plus injected font and optional asset services."""
+
     font_book: object = None
+    assets: object = None
 
 
 def _candidate_font_paths():

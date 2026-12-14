@@ -1,6 +1,6 @@
 # Bridge Game
 
-目前版本是四人、兩隊、四輪的 Bridge-inspired 遊戲，保留既有 Bidding、合約、跟牌、13 墩與自訂計分規則。Phase 0–5.3、6A、6B、7A-1、7A-2、7B-1、7B-2、7C 與 7D 核心稽核已完成；目前 25/25 種正式功能牌皆有 Server handler：01–25（第 13 號有三張實體卡，共 27 張）。Phase 8A/8A.1、8B、8C、8C.1、8D 及 8E GUI 工作已完成；Phase 8F 尚未開始。
+目前版本是四人、兩隊、四輪的 Bridge-inspired 遊戲，保留既有 Bidding、合約、跟牌、13 墩與自訂計分規則。Phase 0–5.3、6A、6B、7A-1、7A-2、7B-1、7B-2、7C 與 7D 核心稽核已完成；目前 25/25 種正式功能牌皆有 Server handler：01–25（第 13 號有三張實體卡，共 27 張）。Phase 8A/8A.1、8B、8C、8C.1、8D、8E、8F.1 及 8F.1.1 GUI 工作已完成；Phase 8F.2、8F.3 尚未開始。
 
 ## 環境與安裝
 
@@ -16,7 +16,7 @@ python3 -m venv .venv
 python3 -m pip install -r requirements.txt
 ```
 
-本專案遊戲與 TCP prototype 只使用 Python standard-library；Pygame 供 Phase 8A–8E GUI 使用。Phase 8E 的主選單、LAN 房間、單人練習、圖鑑、規則頁與設定頁仍只是既有 TCP Client／Server 的 GUI 入口，不擁有遊戲規則。
+本專案遊戲與 TCP prototype 只使用 Python standard-library；Pygame 供 Phase 8A–8F.1 GUI 使用。Phase 8E 的主選單、LAN 房間、單人練習、圖鑑、規則頁與設定頁仍只是既有 TCP Client／Server 的 GUI 入口，不擁有遊戲規則。Phase 8F.1 的圖片是可替換的 optional presentation layer，缺少素材時仍使用 vector fallback。
 
 若 Linux 沒有中文字型，請安裝 Noto CJK（例如 Ubuntu 的 `fonts-noto-cjk`），或以 `BRIDGE_GAME_FONT=/path/to/font.ttf` 指定可顯示繁中的字型。GUI 會依序尋找環境變數、常見 CJK 字型及 DejaVu fallback。
 
@@ -246,6 +246,28 @@ Phase 8D 的共用元件位於 `bridge_game/gui/animations/`：包含 delta-time
 
 設定保存於平台使用者設定目錄（Linux 預設 `~/.config/bridge_game/settings.json`；可用 `BRIDGE_GAME_SETTINGS_PATH` 覆蓋測試路徑），只保存名稱、視窗、動畫／Bot 速度與上次房主地址，不保存 GameState 或私人牌面。Phase 8E 截圖位於 `artifacts/phase8e/`；`tcp-lobby.png` 是短暫 localhost TCP Server 驅動的 Lobby 畫面，其餘頁面是離線 GUI Renderer 截圖。
 
+### Phase 8F.1 可替換素材與視覺預覽
+
+`assets/manifest.json` 是素材註冊表；`bridge_game/gui/assets.py` 的 `AssetManager` 以 repository 相對於模組的位置解析路徑，不依賴目前工作目錄，並快取不同尺寸的等比例圖片。缺少或損壞素材只記錄一次診斷，Renderer 自動回退至既有程式繪製，不會中斷遊戲。完整命名、尺寸、透明度與授權欄位見 [ASSET_GUIDE.md](ASSET_GUIDE.md) 及 [ASSET_REQUIREMENTS.md](ASSET_REQUIREMENTS.md)。
+
+預覽可替換素材與 fallback（均為 headless-safe）：
+
+```bash
+./.venv/bin/python -m bridge_game.gui --asset-preview playing --headless --screenshot /tmp/bridge-playing.png
+./.venv/bin/python -m bridge_game.gui --asset-preview skills --headless --screenshot /tmp/bridge-skills.png
+./.venv/bin/python -m bridge_game.gui --asset-preview fallback --headless --screenshot /tmp/bridge-fallback.png
+```
+
+Phase 8F.1 沒有改動 GameEngine、SkillEngine、TCP Protocol、技能效果或動畫事件流程。技能 05 的真正 TCP GUI 測試重複 20 次，20/20 通過；這輪沒有重現斷線，因此不宣稱已找到新的斷線根因。預覽與回歸截圖位於 `artifacts/phase8f1/`，並標示為 static/headless 或 TCP 驅動。
+
+### Phase 8F.1.1 正式主選單練習流程修正
+
+正式主選單的「單人練習」與 CLI `--demo` 現在共用 `submit_gui_intent()`。修正前，正式 `NetworkTableScene` 將三選一的 `SELECT_SKILL` 誤當成純本地選取，沒有送出 ActionRequest；CLI 路徑則會正常送出。修正後，滑鼠候選卡點擊會經過相同的既有 `GuiActionController`、`GuiNetworkSession` 及 Server 驗證流程。
+
+三選一畫面現在明確標示「本輪功能牌三選一（候選）」；可操作時顯示「請選擇一張候選功能牌」，等待其他玩家時顯示「等待其他玩家完成選擇」，並保留 Server 接受後的狀態更新。功能牌圖鑑改為左側可捲動 25 張卡片、右側完整詳細資訊及獨立捲動提示，不改變任何技能規則。
+
+Phase 8F.1.1 的截圖及類型標記見 `artifacts/phase8f1_1/README.md`。正式主選單端到端測試使用真正 `run_application()`、Pygame Event Queue、滑鼠移動／點擊、localhost TCP Server 與三個 Bot；不以直接呼叫 TableScene 內部方法替代。
+
 ## Phase 5 功能牌共用架構
 
 預設仍是無技能模式，原本啟動方式及四人 Bot Stress Test 不變。若要驗證 Phase 5 的技能牌基礎流程，可啟用 `--skills`：
@@ -415,6 +437,8 @@ git diff --check
 - Phase 8B/8C：已加入非阻塞 `GuiNetworkSession`、`GuiActionController`、真正 TCP `PLAYER_VIEW`／`EVENT`／`ACTION_RESULT` 接收、`--demo` 一真人加三 Bot 啟動入口、自適應 13 張手牌、重疊命中測試、滑鼠優先叫牌／出牌／技能參數面板、私人牌海／輪末面板，以及既有 trusted scenario 的 `--scenario` GUI 入口。
 - Phase 8D：已完成不阻塞的 delta-time 動畫、事件回饋、normal／fast／off 模式與視覺回歸。
 - Phase 8E：已完成 `SceneManager`、主選單、建立／加入房間、TCP Lobby、單人練習、設定持久化、25 張功能牌圖鑑、規則頁、遊戲內選單、最終結果／斷線頁及 Session 資源清理；新增 9 項 Phase 8E 應用程式／TCP 測試。
+- Phase 8F.1：已完成 `AssetManager`、`assets/manifest.json`、cwd-independent cache、等比例 contain/cover、缺少／損壞素材 fallback、普通牌／功能牌共用圖片掛點、主選單／牌桌／圖鑑的低風險視覺整理、資產預覽 CLI、[ASSET_GUIDE.md](ASSET_GUIDE.md) 與 [ASSET_REQUIREMENTS.md](ASSET_REQUIREMENTS.md)。現有十種預覽、TCP action、PlayerView privacy、動畫及事件流程均保留。
+- Phase 8F.1.1：已修正正式主選單單人練習與 CLI Demo 的 GUI intent 派送差異；兩者共用 `submit_gui_intent()`，正式入口可透過滑鼠送出 `SELECT_SKILL` 並收到新 PlayerView。新增正式 `run_application()`／Pygame Event Queue／TCP 回歸測試、三選一狀態提示及完整可捲動功能牌圖鑑詳細資訊。
 - Phase 7A-1：已完成五張代表卡及其共用窗口、資訊隔離、Bot、指定情境與 TCP Integration Test。
 - Phase 7A-2：已完成 04、06、09；包含普通牌原子重洗、限時公開手牌、Server 管理的亂序顯示、Bot、指定情境與回歸測試。
 - Phase 7B-1：已完成 14、19、21；包含合約王牌與本墩實際王牌分離、固定 Player ID 連勝追蹤、延遲首引權轉移、首引花色的 Server 強制驗證、DISC 組合、Bot、指定情境與 TCP Integration Test。
@@ -422,7 +446,7 @@ git diff --check
 - Phase 7C：已完成 12 誅伏賜死、22 傑傑傑、25 乾坤大挪移；包含共用贏墩資格集合、特殊決鬥比較、20 重出後最終牌預測、16/25 activation sequence、輪末座位交換、PlayerView 與 TCP 情境測試。
 - Phase 7D：完成 25 張技能的規則、生命周期、資訊隔離、TCP 與守恆稽核。修正 12 在墩結束前過早回收、受信任情境的 REWARD 所有權，以及私人事件環形緩衝區在輪末漏送事件的問題；補充 82 個指定情境的完整 TCP 回歸與 7D regression tests。
 
-已知限制：沒有 reconnect、身份驗證、LAN discovery、觀戰或正式 AI 接管；Phase 8E 的持久化只限本機 GUI 偏好設定，沒有遊戲狀態保存。GUI 仍是向量繪製，沒有大型美術重製、安裝程式或跨電腦 LAN 正式驗收。部分極複雜技能參數仍依授權 View 顯示的候選值操作；Bot 只用於開發測試。Flash 下 05 私人交換結果目前採「只通知送出／收到張數」的暫定規則；18 全員 Pass 預測仍採暫不允許的暫定規則；部分尚未確認的技能衝突順序仍集中保留為暫定規則。V4.1 其他尚未確認的規則仍維持待確認。
+已知限制：沒有 reconnect、身份驗證、LAN discovery、觀戰或正式 AI 接管；Phase 8E 的持久化只限本機 GUI 偏好設定，沒有遊戲狀態保存。Phase 8F.1 尚未提供正式美術、Logo、音效或安裝程式；可替換素材仍由 `assets/manifest.json` 指定，缺少時使用 vector fallback；跨電腦 LAN 仍未正式驗收。部分極複雜技能參數仍依授權 View 顯示的候選值操作；Bot 只用於開發測試。Flash 下 05 私人交換結果目前採「只通知送出／收到張數」的暫定規則；18 全員 Pass 預測仍採暫不允許的暫定規則；部分尚未確認的技能衝突順序仍集中保留為暫定規則。V4.1 其他尚未確認的規則仍維持待確認。
 
 ## 執行測試
 
@@ -461,7 +485,8 @@ python3 -m pytest -q
 - `bridge_game/testing/bot_client.py`：沿用 `NetworkClient` 的開發用 Bot Client 與執行結果紀錄。
 - `bridge_game/testing/simulation.py`：三 Bot 外接模式、四 Bot 自動遊戲與多場 Stress Test CLI。
 - `bridge_game/testing/scenarios.py`：受信任的 Phase 6A/6B/7A-1/7A-2/7B-1 指定技能情境與真人加三 Bot 啟動工具。
-- `bridge_game/gui/`：Phase 8A–8D 牌桌、PlayerView adapter、滑鼠操作與動畫元件，以及 Phase 8E 的 `SceneManager`、主選單／房間／Lobby／設定／圖鑑／規則／結果 Scene、`GuiGameSession` 與本機設定保存。
+- `bridge_game/gui/`：Phase 8A–8D 牌桌、PlayerView adapter、滑鼠操作與動畫元件，Phase 8E 的 `SceneManager`／主選單／房間／Lobby／設定／圖鑑／規則／結果 Scene，以及 Phase 8F.1 的 `AssetManager`、asset preview 與可替換圖片掛點。
+- `assets/`：由 `manifest.json` 管理的 optional 背景、普通牌、功能牌、牌背、icon、avatar、effect、font 與 audio 資源目錄；目前可用 vector fallback，請依 `ASSET_GUIDE.md` 補入授權素材。
 - `tests/`：核心規則、計分、Terminal 與 Game Engine 測試。
 
 `GameEngine` 不依賴 `input()`、`print()` 或 Terminal，可由程式直接提交 bid、Pass、play-card、座位交換與隊伍交換操作。外部玩家操作應使用 `handle_action(authenticated_player_id, ActionRequest)`；座位／隊伍交換仍是受信任的內部操作，不是 Client Action。`GameState` 是目前座位映射與隊伍成員的唯一真實來源；`Player.position` 是相容用的唯讀投影。`TerminalGame` 透過同一套 Action API 提交正常叫牌、Pass 與出牌。
@@ -488,4 +513,4 @@ python3 -m pytest -q
 
 ## 開發規範
 
-請先閱讀 `AGENTS.md`。目前 Phase 4A LAN bind 準備、Phase 4B 開發用 Bot／Stress Test、Phase 4C Network Terminal 四方形牌桌、Phase 5 功能牌共用架構、Phase 6A–7D 技能效果、Phase 8A–8D GUI 與 Phase 8E 應用程式入口已完成；真正跨電腦 LAN 實測、身份驗證、重連仍未完成。不可把 Bot 當成正式 AI 或 Reconnect，也不要開始 Phase 8F。
+請先閱讀 `AGENTS.md`。目前 Phase 4A LAN bind 準備、Phase 4B 開發用 Bot／Stress Test、Phase 4C Network Terminal 四方形牌桌、Phase 5 功能牌共用架構、Phase 6A–7D 技能效果、Phase 8A–8E GUI 應用程式入口、Phase 8F.1 可替換素材／視覺修正及 Phase 8F.1.1 正式主選單練習整合修正已完成；真正跨電腦 LAN 實測、身份驗證、重連仍未完成。不可把 Bot 當成正式 AI 或 Reconnect，也不要開始 Phase 8F.2、8F.3 或 Phase 9。

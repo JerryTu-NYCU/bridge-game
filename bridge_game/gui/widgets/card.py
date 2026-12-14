@@ -35,10 +35,15 @@ def draw_card(
         surface.blit(label, label.get_rect(center=rect.center))
         return
     if face_down:
-        pygame_module.draw.rect(surface, theme.felt_dark, rect, border_radius=theme.card_radius)
+        assets = getattr(theme, "assets", None)
+        image = assets.load_image("cards.playing.back", rect.size) if assets is not None else None
+        if image is not None:
+            surface.blit(image, rect)
+        else:
+            pygame_module.draw.rect(surface, theme.felt_dark, rect, border_radius=theme.card_radius)
+            inner = rect.inflate(-10, -10)
+            pygame_module.draw.rect(surface, theme.gold, inner, width=1, border_radius=4)
         pygame_module.draw.rect(surface, theme.gold, rect, width=2, border_radius=theme.card_radius)
-        inner = rect.inflate(-10, -10)
-        pygame_module.draw.rect(surface, theme.gold, inner, width=1, border_radius=4)
         return
     if empty:
         pygame_module.draw.rect(surface, theme.felt_dark, rect, border_radius=theme.card_radius)
@@ -47,9 +52,22 @@ def draw_card(
         label = font.render("—", True, theme.muted)
         surface.blit(label, label.get_rect(center=rect.center))
         return
-    pygame_module.draw.rect(surface, theme.white, rect, border_radius=theme.card_radius)
+    assets = getattr(theme, "assets", None)
+    image = assets.load_playing_card(card, rect.size) if assets is not None and card else None
+    if image is not None:
+        surface.blit(image, rect)
+    else:
+        pygame_module.draw.rect(surface, theme.white, rect, border_radius=theme.card_radius)
     pygame_module.draw.rect(surface, border, rect, width=3 if legal or selected else 1, border_radius=theme.card_radius)
     if not card:
+        return
+    if image is not None:
+        # Asset files may be complete card faces. Keep interaction state as
+        # additional shape markers instead of altering the supplied artwork.
+        if legal:
+            pygame_module.draw.circle(surface, theme.green, (rect.right - 10, rect.top + 10), 5)
+        if selected:
+            pygame_module.draw.line(surface, theme.gold, (rect.left + 8, rect.bottom - 8), (rect.right - 8, rect.bottom - 8), 3)
         return
     suit = card.get("suit")
     rank = card.get("rank", "?")

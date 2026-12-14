@@ -7,11 +7,12 @@ the authorized PlayerView renderer.
 
 from dataclasses import dataclass
 
-from bridge_game.gui.actions import GuiActionController, GuiInputError
+from bridge_game.gui.actions import GuiActionController, GuiInputError, submit_gui_intent
 from bridge_game.gui.preview import preview_view
 from bridge_game.gui.settings import BOT_SPEEDS, WINDOW_SIZES, GuiSettings, SettingsStore
 from bridge_game.gui.widgets.button import Button
-from bridge_game.gui.widgets.panel import draw_panel, draw_text, draw_wrapped_text
+from bridge_game.gui.widgets.panel import draw_panel, draw_text, draw_wrapped_text, wrap_text
+from bridge_game.gui.widgets.skill_card import draw_skill_card
 from bridge_game.skills.registry import build_default_registry
 
 
@@ -75,17 +76,30 @@ class BaseScene:
         self.context, self.manager = context, manager
         self.buttons = {}
         self.error = ""
+        self.hovered_button = None
 
     def background(self, surface, title, subtitle=None):
-        surface.fill(self.theme.background)
-        draw_text(surface, self.pygame, "BRIDGE GAME", 64, 38, self.theme, 18, self.theme.gold, True)
+        assets = getattr(self.theme, "assets", None)
+        background = assets.load_image("background.menu", surface.get_size(), fit="cover") if assets is not None else None
+        if background is not None:
+            surface.blit(background, (0, 0))
+        else:
+            surface.fill(self.theme.background)
+            for y in range(0, surface.get_height(), 24):
+                shade = max(0, 10 - y // 100)
+                self.pygame.draw.rect(surface, (18 + shade, 25 + shade, 31 + shade), (0, y, surface.get_width(), 24))
+        logo = assets.load_image("logo", (220, 42)) if assets is not None else None
+        if logo is not None:
+            surface.blit(logo, (58, 28))
+        else:
+            draw_text(surface, self.pygame, "BRIDGE GAME", 64, 38, self.theme, 18, self.theme.gold, True)
         draw_text(surface, self.pygame, title, 64, 86, self.theme, 32, self.theme.cream, True)
         if subtitle:
             draw_wrapped_text(surface, self.pygame, subtitle, self.pygame.Rect(66, 126, 820, 45), self.theme, 14)
 
     def button(self, surface, name, rect, label, enabled=True, selected=False):
         item = Button(self.pygame.Rect(rect), label, enabled=enabled, selected=selected)
-        item.draw(surface, self.pygame, self.fonts.get(16), self.theme, hovered=False)
+        item.draw(surface, self.pygame, self.fonts.get(16), self.theme, hovered=self.hovered_button == name)
         self.buttons[name] = item
         return item
 
@@ -96,6 +110,9 @@ class BaseScene:
         return self.button(surface, "back", (64, 650, 150, 42), "返回")
 
     def handle_event(self, event):
+        if event.type == self.pygame.MOUSEMOTION:
+            self.hovered_button = self.click(event.pos)
+            return False
         if event.type == self.pygame.KEYDOWN and event.key == self.pygame.K_ESCAPE:
             self.manager.pop()
             return True
@@ -393,26 +410,98 @@ class RulesScene(BaseScene):
 
 
 class SkillGalleryScene(BaseScene):
-    def __init__(self, *args): super().__init__(*args); self.scroll = 0; self.selected = None
+    def __init__(self, *args):
+        super().__init__(*args)
+        self.scroll = 0
+        self.detail_scroll = 0
+        self.selected = None
+
     def draw(self, surface):
-        self.background(surface, "功能牌圖鑑", "25 張技能均由正式 Skill Registry 提供；圖鑑不會建立第二套規則。")
+        self.background(surface, "功能牌圖鑑", "點擊左側卡片查看完整說明；滑鼠滾輪可分別捲動卡片列表或右側詳細資訊。")
         registry = build_default_registry().all()
         self.buttons = {}
+        list_rect = self.pygame.Rect(40, 155, 770, 470)
+        detail_rect = self.pygame.Rect(840, 155, 400, 470)
+        draw_panel(surface, self.pygame, list_rect, self.theme, title="全部功能牌（25 張）", accent=self.theme.blue)
+        draw_panel(surface, self.pygame, detail_rect, self.theme, title="技能詳細資訊", accent=self.theme.gold)
         for index, definition in enumerate(registry):
-            x = 70 + (index % 4) * 235; y = 180 + (index // 4) * 72 - self.scroll
-            if y < 145 or y > 610: continue
-            self.button(surface, f"skill:{definition.skill_number}", (x, y, 215, 54), f"#{definition.skill_number:02d} {definition.name}", selected=self.selected == definition.skill_number)
+            x = 58 + (index % 4) * 186
+            y = 198 + (index // 4) * 96 - self.scroll
+            if y < list_rect.y + 32 or y > list_rect.bottom - 88:
+                continue
+            name = f"skill:{definition.skill_number}"
+            rect = self.pygame.Rect(x, y, 174, 84)
+            card = definition.to_dict()
+            draw_skill_card(
+                surface, self.pygame, rect, self.theme, card,
+                selected=self.selected == definition.skill_number,
+                enabled=True, hovered=self.hovered_button == name,
+            )
+            self.buttons[name] = Button(rect, f"#{definition.skill_number:02d} {definition.name}")
+
+        content_height = ((len(registry) + 3) // 4) * 96
+        max_scroll = max(0, content_height - (list_rect.height - 58))
+        track = self.pygame.Rect(list_rect.right - 13, list_rect.y + 38, 5, list_rect.height - 58)
+        self.pygame.draw.rect(surface, self.theme.panel_alt, track, border_radius=3)
+        thumb_height = max(24, int(track.height * track.height / max(track.height, content_height)))
+        thumb_y = track.y + int((track.height - thumb_height) * self.scroll / max(1, max_scroll))
+        self.pygame.draw.rect(surface, self.theme.blue, (track.x, thumb_y, track.width, thumb_height), border_radius=3)
+        draw_text(surface, self.pygame, "滾動查看更多", list_rect.x + 14, list_rect.bottom - 25, self.theme, 11, color=self.theme.muted)
+
         if self.selected:
             definition = build_default_registry().by_number(self.selected)
-            draw_panel(surface, self.pygame, self.pygame.Rect(920, 170, 300, 300), self.theme, title=f"#{definition.skill_number:02d} {definition.name}", accent=self.theme.gold)
-            body = f"強度：{definition.strength}/5\n使用時機：{definition.activation_phase}\n分類：{'秘密陷阱' if definition.is_trap else '公開功能牌'}\n\n{definition.effect_summary}\n\n限制：{definition.expiry_rule}"
-            draw_wrapped_text(surface, self.pygame, body, self.pygame.Rect(945, 220, 250, 220), self.theme, 13, self.theme.cream)
+            card = definition.to_dict()
+            draw_skill_card(surface, self.pygame, self.pygame.Rect(detail_rect.x + 18, detail_rect.y + 38, detail_rect.width - 36, 104), self.theme, card, enabled=True)
+            body_rect = self.pygame.Rect(detail_rect.x + 18, detail_rect.y + 157, detail_rect.width - 36, 245)
+            body = (
+                f"技能編號：{definition.skill_number:02d}\n"
+                f"正式名稱：{definition.name}\n"
+                f"強度：{definition.strength}/5\n"
+                f"分類：{'秘密陷阱' if definition.is_trap else '公開功能牌'}\n"
+                f"使用時機：{definition.activation_phase}\n\n"
+                f"效果：{definition.effect_summary}\n\n"
+                f"限制／持續時間：{definition.expiry_rule}"
+            )
+            self._draw_gallery_detail(surface, body, body_rect)
+        else:
+            draw_wrapped_text(surface, self.pygame, "選擇左側任一張功能牌查看完整名稱、效果、使用時機與限制。", self.pygame.Rect(detail_rect.x + 20, detail_rect.y + 70, detail_rect.width - 40, 100), self.theme, 15, self.theme.cream)
         self.back_button(surface)
+
+    def _draw_gallery_detail(self, surface, body, rect):
+        font = self.fonts.get(13)
+        lines = wrap_text(font, body, rect.width - 8)
+        line_height = font.get_linesize() + 3
+        max_scroll = max(0, len(lines) * line_height - rect.height)
+        self.detail_scroll = max(0, min(self.detail_scroll, max_scroll))
+        old_clip = surface.get_clip()
+        surface.set_clip(rect)
+        y = rect.y - self.detail_scroll
+        for line in lines:
+            draw_text(surface, self.pygame, line, rect.x, y, self.theme, 13, color=self.theme.cream)
+            y += line_height
+        surface.set_clip(old_clip)
+        if max_scroll:
+            track = self.pygame.Rect(rect.right - 5, rect.y, 4, rect.height)
+            self.pygame.draw.rect(surface, self.theme.panel_alt, track, border_radius=2)
+            thumb_height = max(24, int(track.height * rect.height / (rect.height + max_scroll)))
+            thumb_y = track.y + int((track.height - thumb_height) * self.detail_scroll / max_scroll)
+            self.pygame.draw.rect(surface, self.theme.gold, (track.x, thumb_y, track.width, thumb_height), border_radius=2)
+        draw_text(surface, self.pygame, "右側可滾動查看完整說明", rect.x, rect.bottom + 12, self.theme, 11, color=self.theme.muted)
+
     def handle_event(self, event):
-        if event.type == self.pygame.MOUSEWHEEL: self.scroll = max(0, min(260, self.scroll - event.y * 55))
+        if event.type == self.pygame.MOUSEWHEEL:
+            wheel_pos = getattr(event, "pos", (0, 0))
+            if wheel_pos[0] >= 820:
+                self.detail_scroll = max(0, self.detail_scroll - event.y * 40)
+            else:
+                self.scroll = max(0, min(235, self.scroll - event.y * 70))
+            return True
         if event.type == self.pygame.MOUSEBUTTONDOWN and event.button == 1:
             name = self.click(event.pos)
-            if name and name.startswith("skill:"): self.selected = int(name.split(":")[1]); return True
+            if name and name.startswith("skill:"):
+                self.selected = int(name.split(":")[1])
+                self.detail_scroll = 0
+                return True
         return super().handle_event(event)
 
 
@@ -538,17 +627,8 @@ class NetworkTableScene(BaseScene):
             if event.type == self.pygame.MOUSEMOTION: self.table.update_hover(point)
             elif event.button == 1:
                 intent = self.table.handle_mouse(point, pressed=True)
-                if intent and intent.get("type") in {"LOCAL_PANEL", "SELECT_CARD", "SELECT_SKILL_CARD", "SELECT_SKILL", "SELECT_TARGET", "SELECT_EXCHANGE_CARD", "CANCEL_SELECTION"}:
-                    # Selection is local presentation state until a confirm
-                    # button produces an ActionRequest.
-                    if intent.get("type") == "LOCAL_PANEL":
-                        return True
-                if intent and intent.get("type") not in {"LOCAL_PANEL", "SELECT_CARD", "SELECT_SKILL_CARD", "SELECT_SKILL", "SELECT_TARGET", "SELECT_EXCHANGE_CARD", "CANCEL_SELECTION"}:
-                    try:
-                        action = self.controller.from_intent(intent, self.context["session"].network.latest_view)
-                        if action: self.context["session"].network.send_action(action); self.table.pending = True
-                    except (GuiInputError, ConnectionError, OSError, ValueError) as error:
-                        self.table.set_action_status(f"操作錯誤：{error}")
+                if intent is not None:
+                    submit_gui_intent(self.context["session"].network, self.controller, self.table, intent)
             return True
         return False
 

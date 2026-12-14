@@ -1,0 +1,52 @@
+{
+  "version": 1,
+  "assets": {
+    "logo": "logo.png",
+    "background.menu": "backgrounds/menu.png",
+    "background.table": "backgrounds/table.png",
+    "cards.playing.back": "cards/backs/playing_back.png",
+    "cards.skill.back": "cards/backs/skill_back.png",
+    "cards.frame.ordinary": "frames/ordinary_card.png",
+    "cards.frame.skill": "frames/skill_card.png",
+    "icons.team_t0": "icons/team_t0.png",
+    "icons.team_t1": "icons/team_t1.png",
+    "icons.avatar.default": "avatars/default.png",
+    "icons.avatar.p1": "avatars/player_1.png",
+    "icons.avatar.p2": "avatars/player_2.png",
+    "icons.avatar.p3": "avatars/player_3.png",
+    "icons.avatar.p4": "avatars/player_4.png",
+    "effects.flash": "effects/flash.png",
+    "effects.trick_win": "effects/trick_win.png",
+    "effects.skill_resolved": "effects/skill_resolved.png"
+  },
+  "skill_cards": {
+    "01": "cards/skills/skill_01.png",
+    "02": "cards/skills/skill_02.png",
+    "03": "cards/skills/skill_03.png",
+    "04": "cards/skills/skill_04.png",
+    "05": "cards/skills/skill_05.png",
+    "06": "cards/skills/skill_06.png",
+    "07": "cards/skills/skill_07.png",
+    "08": "cards/skills/skill_08.png",
+    "09": "cards/skills/skill_09.png",
+    "10": "cards/skills/skill_10.png",
+    "11": "cards/skills/skill_11.png",
+    "12": "cards/skills/skill_12.png",
+    "13": "cards/skills/skill_13.png",
+    "14": "cards/skills/skill_14.png",
+    "15": "cards/skills/skill_15.png",
+    "16": "cards/skills/skill_16.png",
+    "17": "cards/skills/skill_17.png",
+    "18": "cards/skills/skill_18.png",
+    "19": "cards/skills/skill_19.png",
+    "20": "cards/skills/skill_20.png",
+    "21": "cards/skills/skill_21.png",
+    "22": "cards/skills/skill_22.png",
+    "23": "cards/skills/skill_23.png",
+    "24": "cards/skills/skill_24.png",
+    "25": "cards/skills/skill_25.png"
+  },
+  "playing_cards": {
+    "pattern": "cards/playing/card_{rank}_{suit}.png"
+  }
+}

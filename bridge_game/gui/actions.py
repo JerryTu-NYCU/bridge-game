@@ -242,6 +242,49 @@ class GuiActionController:
         )
 
 
+def submit_gui_intent(network_session, controller, scene, intent):
+    """Dispatch one GUI intent through the existing NetworkClient boundary.
+
+    ``run_network`` and the application ``NetworkTableScene`` must share this
+    small adapter.  Local selection intents update presentation state in
+    ``TableScene``; only intents that represent a complete operation are
+    translated into and sent as an ``ActionRequest``.
+    """
+    if not intent:
+        return None
+    kind = intent.get("type")
+    if kind == "CLEAR_COMMAND":
+        network_session.status = "輸入已清除"
+        scene.set_action_status("輸入已清除")
+        return None
+    if kind in {
+        "SELECT_CARD", "SELECT_SKILL_CARD", "SELECT_TARGET",
+        "SELECT_EXCHANGE_CARD", "CANCEL_SELECTION", "LOCAL_PANEL",
+    }:
+        if kind == "CANCEL_SELECTION":
+            scene.modal = None
+            scene.selected_target = None
+            scene.selected_parameters = {}
+        return None
+    view = network_session.latest_view
+    if not view:
+        network_session.status = "尚未收到伺服器 PlayerView"
+        scene.set_action_status(network_session.status)
+        return None
+    try:
+        action = controller.from_intent(intent, view)
+        if action is not None:
+            network_session.send_action(action)
+            scene.pending = True
+            scene.command_text = ""
+            scene.set_action_status(network_session.status)
+        return action
+    except (GuiInputError, ConnectionError, OSError, ValueError) as error:
+        network_session.status = f"操作錯誤：{error}"
+        scene.set_action_status(network_session.status)
+        return None
+
+
 def _one_based_index(value, length):
     try:
         index = int(value) - 1

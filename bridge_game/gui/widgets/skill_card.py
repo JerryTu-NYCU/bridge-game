@@ -8,14 +8,15 @@ def skill_card_layout(fonts, rect, card):
     title_font = fonts.get(13, bold=True)
     body_font = fonts.get(11)
     content_width = max(1, rect.width - 16)
+    text_width = max(1, content_width - 34)
     full_title = f"#{card.get('skill_number', '?')} {card.get('name', '功能牌')}"
     title_lines = wrap_text(
         title_font,
         full_title,
-        content_width,
+        text_width,
     )[:2]
     if len(wrap_text(title_font, full_title, content_width)) > len(title_lines) and title_lines:
-        title_lines[-1] = ellipsize(title_font, title_lines[-1] + "…", content_width)
+        title_lines[-1] = ellipsize(title_font, title_lines[-1] + "…", text_width)
     strength_line = ellipsize(
         fonts.get(12),
         f"強度 {'★' * int(card.get('strength', 0))}",
@@ -28,6 +29,8 @@ def skill_card_layout(fonts, rect, card):
     )
     return {
         "content_width": content_width,
+        "text_width": text_width,
+        "illustration_rect": (rect.right - 34, rect.y + 6, 26, 26),
         "title_lines": title_lines,
         "strength_line": strength_line,
         "summary_lines": summary_lines,
@@ -59,6 +62,21 @@ def draw_skill_card(
     title_font = theme.font_book.get(13, bold=True)
     body_font = theme.font_book.get(11)
     title_color = theme.black if selected else theme.cream
+    illustration_rect = pygame_module.Rect(layout["illustration_rect"])
+    assets = getattr(theme, "assets", None)
+    illustration = (
+        assets.load_skill_illustration(int(card.get("skill_number", 0) or 0), illustration_rect.size)
+        if assets is not None and card.get("skill_number") is not None
+        else None
+    )
+    if illustration is not None:
+        surface.blit(illustration, illustration_rect)
+        pygame_module.draw.rect(surface, theme.gold, illustration_rect, width=1, border_radius=4)
+    else:
+        pygame_module.draw.circle(surface, theme.gold if not selected else theme.black, illustration_rect.center, 12)
+        icon_font = theme.font_book.get(11, bold=True)
+        icon = icon_font.render(str(card.get("skill_number", "?")), True, theme.black if not selected else theme.gold)
+        surface.blit(icon, icon.get_rect(center=illustration_rect.center))
     y = rect.y + 7
     for line in layout["title_lines"]:
         draw_text(surface, pygame_module, line, rect.x + 8, y, theme, 13, color=title_color, bold=True)

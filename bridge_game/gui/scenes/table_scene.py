@@ -14,6 +14,7 @@ from bridge_game.gui.layout import (
 )
 from bridge_game.gui.view_model import GuiViewModel, card_label
 from bridge_game.gui.widgets import draw_card, draw_panel, draw_text, draw_wrapped_text
+from bridge_game.gui.widgets.panel import ellipsize
 from bridge_game.gui.widgets.button import Button
 from bridge_game.gui.widgets.skill_card import draw_skill_card, draw_skill_tooltip
 from bridge_game.gui.skill_schema import schema_for
@@ -442,7 +443,13 @@ class TableScene:
             draw_skill_tooltip(surface, self.pygame, self.theme, self._skill_rects[position], cards[self.hovered_skill])
 
     def _fill(self, surface):
-        surface.fill(self.theme.background)
+        assets = getattr(self.theme, "assets", None)
+        background = assets.load_image("background.table", surface.get_size(), fit="cover") if assets is not None else None
+        if background is not None:
+            surface.blit(background, (0, 0))
+        else:
+            surface.fill(self.theme.background)
+            self.pygame.draw.rect(surface, (11, 18, 20), (0, 0, surface.get_width(), surface.get_height()), width=8)
 
     def _draw_topbar(self, surface, vm):
         rect = self.pygame.Rect(TOPBAR)
@@ -454,19 +461,21 @@ class TableScene:
             contract_text = f"{contract.get('level', '?')}{_strain_label(contract.get('strain'))}"
         current = raw.get("current_trick") or {}
         phase = PHASE_NAMES.get(raw.get("current_phase"), raw.get("current_phase", "等待"))
-        info = (
-            f"第 {raw.get('round_number', '-')} 輪  |  第 {raw.get('trick_number', '-')} 墩  |  "
-            f"合約 {contract_text}  |  莊家 {_player_name(raw, contract.get('bidder_id'))}  |  "
-            f"合約王牌 {_suit_label(contract.get('original_trump'))}  |  "
-            f"本墩王牌 {_suit_label(current.get('actual_trump', current.get('trump')))}  |  "
-            f"首引 {_suit_label(current.get('lead_suit'))}  |  階段：{phase}"
-        )
-        draw_text(surface, self.pygame, info, rect.x + 14, rect.y + 10, self.theme, 16, bold=True)
+        info = f"第 {raw.get('round_number', '-')} 輪  ·  第 {raw.get('trick_number', '-')} 墩  ·  {phase}"
+        draw_text(surface, self.pygame, info, rect.x + 14, rect.y + 8, self.theme, 16, bold=True)
         scores = "  ".join(
             f"{team.get('name', team.get('team_id'))}: {raw.get('team_scores', {}).get(team.get('team_id'), 0)}分"
             for team in raw.get("teams", ())
         )
-        draw_text(surface, self.pygame, scores or "等待玩家加入", rect.x + 14, rect.y + 34, self.theme, 13, color=self.theme.muted)
+        score_font = self.fonts.get(12)
+        draw_text(surface, self.pygame, ellipsize(score_font, scores or "等待玩家加入", 280), rect.right - 294, rect.y + 10, self.theme, 12, color=self.theme.gold, bold=True)
+        details = (
+            f"合約 {contract_text} · 莊家 {_player_name(raw, contract.get('bidder_id'))} · "
+            f"合約王牌 {_suit_label(contract.get('original_trump'))} · "
+            f"本墩王牌 {_suit_label(current.get('actual_trump', current.get('trump')))} · "
+            f"首引 {_suit_label(current.get('lead_suit'))}"
+        )
+        draw_text(surface, self.pygame, ellipsize(self.fonts.get(11), details, rect.width - 28), rect.x + 14, rect.y + 35, self.theme, 11, color=self.theme.muted)
 
     def _draw_table(self, surface, vm):
         rect = self.pygame.Rect(TABLE)
@@ -499,15 +508,23 @@ class TableScene:
         draw_panel(surface, self.pygame, rect, self.theme, accent=border)
         name = player.get("name", player.get("player_id", "玩家"))
         marker = " ▶" if active else ""
-        title = f"{name}{marker}  [{relative.upper()}]"
-        draw_text(surface, self.pygame, title, rect.x + 8, rect.y + 7, self.theme, 14, color=self.theme.gold if active else self.theme.white, bold=True)
-        seat_team = f"座位 {player.get('seat_id', '-')}  隊伍 {player.get('team_id', '-') }"
+        title = ellipsize(self.fonts.get(14, bold=True), f"{name}{marker}", max(40, rect.width - 46))
+        avatar_center = (rect.x + 17, rect.y + 17)
+        self.pygame.draw.circle(surface, self.theme.gold if active else self.theme.blue, avatar_center, 11)
+        avatar_font = self.fonts.get(11, bold=True)
+        avatar_text = avatar_font.render(str(name)[:1] or "?", True, self.theme.black)
+        surface.blit(avatar_text, avatar_text.get_rect(center=avatar_center))
+        draw_text(surface, self.pygame, title, rect.x + 33, rect.y + 7, self.theme, 14, color=self.theme.gold if active else self.theme.white, bold=True)
+        team_label = _team_name(raw, player.get("team_id"))
+        seat_team = f"座位 {player.get('seat_id', '-')}  {team_label}"
         stats = (
             f"手牌 {player.get('hand_count', 0)}  本輪墩 {player.get('round_trick_count', player.get('trick_count', 0))}  "
             f"累積 {player.get('score', 0)}分"
         )
-        draw_text(surface, self.pygame, seat_team, rect.x + 8, rect.y + 29, self.theme, 10, color=self.theme.muted)
+        draw_text(surface, self.pygame, seat_team, rect.x + 33, rect.y + 29, self.theme, 10, color=self.theme.muted)
         draw_text(surface, self.pygame, stats, rect.x + 8, rect.y + 44, self.theme, 10, color=self.theme.muted)
+        if eligible:
+            draw_text(surface, self.pygame, "✓", rect.right - 20, rect.y + 7, self.theme, 14, color=self.theme.green, bold=True)
 
     def _draw_trick(self, surface, vm, table_rect):
         trick = vm.current_trick if vm.current_trick and vm.current_trick.get("plays") else vm.last_completed_trick
@@ -537,6 +554,9 @@ class TableScene:
                 empty=card is None,
                 compact=True,
             )
+        winner_id = trick.get("winner_id")
+        if winner_id:
+            draw_text(surface, self.pygame, f"勝者：{_player_name(vm.raw, winner_id)}", table_rect.centerx - 38, table_rect.bottom - 25, self.theme, 11, color=self.theme.gold, bold=True)
 
     def _draw_hand(self, surface, vm):
         rect = self.pygame.Rect(HAND)
@@ -571,12 +591,15 @@ class TableScene:
 
     def _draw_skills(self, surface, vm):
         rect = self.pygame.Rect(SKILLS)
-        draw_panel(surface, self.pygame, rect, self.theme, title="我的功能牌", accent=self.theme.blue)
-        cards = vm.skill_candidates if vm.raw.get("current_phase") == "skill_selection" else vm.skill_cards
+        selecting = vm.raw.get("current_phase") == "skill_selection"
+        title = "本輪功能牌三選一（候選）" if selecting else "我的功能牌"
+        draw_panel(surface, self.pygame, rect, self.theme, title=title, accent=self.theme.gold if selecting else self.theme.blue)
+        cards = vm.skill_candidates if selecting else vm.skill_cards
         self._skill_rects = []
         self._skill_indexes = []
         if not cards:
-            draw_text(surface, self.pygame, "目前沒有已授權的功能牌", rect.x + 16, rect.y + 55, self.theme, 13, color=self.theme.muted)
+            message = "等待其他玩家完成候選選擇…" if selecting else "目前沒有已授權的功能牌"
+            draw_text(surface, self.pygame, message, rect.x + 16, rect.y + 55, self.theme, 13, color=self.theme.muted)
             return
         width = min(180, max(120, (rect.width - 30) // min(len(cards), 4) - 8))
         visible = list(enumerate(cards))[self.skill_scroll:self.skill_scroll + 4]
@@ -598,6 +621,9 @@ class TableScene:
                 enabled=enabled,
                 hovered=self.hovered_skill == index,
             )
+        if selecting:
+            hint = "點擊一張候選功能牌即可送出選擇" if "SELECT_SKILL" in vm.raw.get("skill_actions", ()) else "已送出或等待其他玩家完成選擇"
+            draw_text(surface, self.pygame, hint, rect.right - 300, rect.bottom - 22, self.theme, 11, color=self.theme.muted)
 
     def _draw_side_info(self, surface, vm):
         rect = self.pygame.Rect(SIDE_INFO)
@@ -735,7 +761,7 @@ class TableScene:
             return "等待其他玩家…"
         phase = vm.raw.get("current_phase")
         if phase == "skill_selection":
-            return "請點擊一張候選功能牌"
+            return "請選擇一張候選功能牌" if own_window else "等待其他玩家完成選擇"
         if phase == "bidding":
             return "輪到你叫牌"
         if (vm.raw.get("skill_window") or {}).get("phase") == "SKILL_EXCHANGE":
@@ -858,6 +884,13 @@ def _player_name(view, player_id):
         if player.get("player_id") == player_id:
             return player.get("name", str(player_id))
     return str(player_id)
+
+
+def _team_name(view, team_id):
+    for team in view.get("teams", ()):
+        if team.get("team_id") == team_id:
+            return f"隊伍 {team.get('name', team_id)}"
+    return f"隊伍 {team_id or '-'}"
 
 
 def _suit_label(value):
