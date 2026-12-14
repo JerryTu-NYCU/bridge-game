@@ -112,13 +112,23 @@ class GuiGameSession:
         self.connecting = False
         self.close()
 
-    def start_practice(self, name, skills_enabled=False, seed=42, bot_delay=0.15, scenario=None):
+    def start_practice(self, name, skills_enabled=False, seed=None, bot_delay=0.15, scenario=None):
         self.close()
         setup = None
         if scenario:
             setup = lambda engine: configure_scenario(engine, scenario)
+        # A normal GUI practice session is not a test scenario, so an omitted
+        # seed receives one random game seed.  When a caller supplies a seed,
+        # the same value still makes the complete game reproducible.  Both the
+        # authoritative Server and its Bot clients use that one resolved seed;
+        # rounds never re-initialize it.
+        resolved_seed = (
+            int(seed)
+            if seed is not None
+            else random.SystemRandom().randrange(0, 2**63)
+        )
         server = GameServer(
-            host="127.0.0.1", port=0, random_source=random.Random(seed),
+            host="127.0.0.1", port=0, random_source=random.Random(resolved_seed),
             skills_enabled=skills_enabled, scenario_setup=setup,
         ).start()
         self.server = server
@@ -128,7 +138,7 @@ class GuiGameSession:
             target=run_external_bots,
             kwargs={
                 "host": "127.0.0.1", "port": server.port, "bot_count": 3,
-                "seed": seed, "action_delay": speed_delay, "timeout": None,
+                "seed": resolved_seed, "action_delay": speed_delay, "timeout": None,
             },
             name="bridge-game-practice-bots", daemon=True,
         )

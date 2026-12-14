@@ -263,6 +263,11 @@ class GameEngine:
             player.hand.cards.clear()
 
         deck = Deck(random_source=self.random_source)
+        # The RNG belongs to the whole game, not to an individual round.  A
+        # fresh Deck is created for each deal, so it must be shuffled before
+        # drawing; otherwise every round would deal the Deck's construction
+        # order again and ignore the injected random source entirely.
+        deck.shuffle()
         for _ in range(Round.TRICKS_PER_ROUND):
             for player in self.players:
                 player.receive_card(deck.draw())

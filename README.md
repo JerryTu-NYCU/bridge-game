@@ -439,6 +439,7 @@ git diff --check
 - Phase 8E：已完成 `SceneManager`、主選單、建立／加入房間、TCP Lobby、單人練習、設定持久化、25 張功能牌圖鑑、規則頁、遊戲內選單、最終結果／斷線頁及 Session 資源清理；新增 9 項 Phase 8E 應用程式／TCP 測試。
 - Phase 8F.1：已完成 `AssetManager`、`assets/manifest.json`、cwd-independent cache、等比例 contain/cover、缺少／損壞素材 fallback、普通牌／功能牌共用圖片掛點、主選單／牌桌／圖鑑的低風險視覺整理、資產預覽 CLI、[ASSET_GUIDE.md](ASSET_GUIDE.md) 與 [ASSET_REQUIREMENTS.md](ASSET_REQUIREMENTS.md)。現有十種預覽、TCP action、PlayerView privacy、動畫及事件流程均保留。
 - Phase 8F.1.1：已修正正式主選單單人練習與 CLI Demo 的 GUI intent 派送差異；兩者共用 `submit_gui_intent()`，正式入口可透過滑鼠送出 `SELECT_SKILL` 並收到新 PlayerView。新增正式 `run_application()`／Pygame Event Queue／TCP 回歸測試、三選一狀態提示及完整可捲動功能牌圖鑑詳細資訊。
+- Phase 8F.1.2：修正每輪新建 `Deck` 後未呼叫 `shuffle()`，造成四輪重複同一組普通手牌的問題。現在整場遊戲共用同一個 RNG 並於每次發牌推進狀態；明確提供 seed 仍可重現，正式 GUI 單人練習未提供 seed 時會產生本場專用隨機 seed。新增四輪發牌、全員 Pass 重新發牌、正式主選單入口、TCP PlayerView 與 GUI 手牌一致性測試。
 - Phase 7A-1：已完成五張代表卡及其共用窗口、資訊隔離、Bot、指定情境與 TCP Integration Test。
 - Phase 7A-2：已完成 04、06、09；包含普通牌原子重洗、限時公開手牌、Server 管理的亂序顯示、Bot、指定情境與回歸測試。
 - Phase 7B-1：已完成 14、19、21；包含合約王牌與本墩實際王牌分離、固定 Player ID 連勝追蹤、延遲首引權轉移、首引花色的 Server 強制驗證、DISC 組合、Bot、指定情境與 TCP Integration Test。
@@ -513,4 +514,4 @@ python3 -m pytest -q
 
 ## 開發規範
 
-請先閱讀 `AGENTS.md`。目前 Phase 4A LAN bind 準備、Phase 4B 開發用 Bot／Stress Test、Phase 4C Network Terminal 四方形牌桌、Phase 5 功能牌共用架構、Phase 6A–7D 技能效果、Phase 8A–8E GUI 應用程式入口、Phase 8F.1 可替換素材／視覺修正及 Phase 8F.1.1 正式主選單練習整合修正已完成；真正跨電腦 LAN 實測、身份驗證、重連仍未完成。不可把 Bot 當成正式 AI 或 Reconnect，也不要開始 Phase 8F.2、8F.3 或 Phase 9。
+請先閱讀 `AGENTS.md`。目前 Phase 4A LAN bind 準備、Phase 4B 開發用 Bot／Stress Test、Phase 4C Network Terminal 四方形牌桌、Phase 5 功能牌共用架構、Phase 6A–7D 技能效果、Phase 8A–8E GUI 應用程式入口、Phase 8F.1 可替換素材／視覺修正、Phase 8F.1.1 正式主選單練習整合修正及 Phase 8F.1.2 發牌 RNG 修正已完成；真正跨電腦 LAN 實測、身份驗證、重連仍未完成。不可把 Bot 當成正式 AI 或 Reconnect，也不要開始 Phase 8F.2、8F.3 或 Phase 9。
