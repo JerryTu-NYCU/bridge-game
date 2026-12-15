@@ -1658,7 +1658,7 @@ class GameEngine:
             "SKILL_PREDICTION_HIT",
             {
                 "skill_number": 22,
-                "skill_name": "傑傑傑",
+                "skill_name": self._skill_name(22),
                 "owner_player_id": effect.owner_player_id,
                 "target_player_id": target_id,
                 "trick_number": event["payload"].get("trick_number"),
@@ -1890,6 +1890,7 @@ class GameEngine:
             "SKILL_HANDS_REDEALT",
             {
                 "skill_number": 4,
+                "skill_name": self._skill_name(4),
                 "owner_player_id": effect.owner_player_id,
                 "hand_counts": hand_sizes,
             },
@@ -1918,7 +1919,7 @@ class GameEngine:
             "SKILL_HAND_REVEALED",
             {
                 "skill_number": 6,
-                "skill_name": "嘿嘿嘿",
+                "skill_name": self._skill_name(6),
                 "owner_player_id": effect.owner_player_id,
                 "target_player_id": target_id,
                 "cards": [self._card_payload(card) for card in cards],
@@ -1939,7 +1940,7 @@ class GameEngine:
             "SKILL_HAND_DISPLAY_SHUFFLED",
             {
                 "skill_number": 9,
-                "skill_name": "眼花撩亂",
+                "skill_name": self._skill_name(9),
                 "owner_player_id": effect.owner_player_id,
                 "target_player_id": target_id,
                 "expires": "round_end",
@@ -2109,6 +2110,7 @@ class GameEngine:
             "SKILL_SEAT_TEAM_SWAPPED",
             {
                 "skill_number": 16,
+                "skill_name": self._skill_name(16),
                 "owner_player_id": effect.owner_player_id,
                 "target_player_id": target_id,
                 "before": {
@@ -2392,6 +2394,10 @@ class GameEngine:
         if len(matches) != 1:
             raise ValueError("Player ID must match exactly one game player")
         return matches[0]
+
+    def _skill_name(self, skill_number):
+        """Return the canonical player-visible name from the Skill Registry."""
+        return self.skill_engine.pool.registry.by_number(skill_number).name
 
     def _require_phase(self, phase):
         if self.phase != phase:

@@ -49,6 +49,7 @@ def test_formal_menu_practice_reaches_skill_selection_and_submits_through_event_
 
     monkeypatch.setattr(gui_shell, "submit_gui_intent", recording_dispatch)
     sessions = []
+    tables = []
 
     class SpySession(gui_app.GuiGameSession):
         def __init__(self):
@@ -56,6 +57,14 @@ def test_formal_menu_practice_reaches_skill_selection_and_submits_through_event_
             sessions.append(self)
 
     monkeypatch.setattr(gui_app, "GuiGameSession", SpySession)
+    original_table_scene = gui_shell.NetworkTableScene
+
+    class SpyTableScene(original_table_scene):
+        def __init__(self, *args):
+            super().__init__(*args)
+            tables.append(self.table)
+
+    monkeypatch.setattr(gui_shell, "NetworkTableScene", SpyTableScene)
     pygame.init()
     driver_done = threading.Event()
 
@@ -79,12 +88,24 @@ def test_formal_menu_practice_reaches_skill_selection_and_submits_through_event_
                 continue
             view = session.client.latest_view
             if view and view.get("current_phase") == "skill_selection" and not clicked_candidate:
-                # First candidate in the production SKILLS panel.  This is a
-                # real Pygame event consumed by run_application, not a direct
-                # TableScene or ActionController call.
-                for event in _move_and_click((126, 646)):
+                # Candidate selection uses two real Pygame clicks.  The
+                # first selects locally; the second reaches the existing
+                # SELECT_SKILL Action API through the production loop.
+                # Use the current central candidate-card geometry rather than
+                # the removed pre-8F.1.9 lower-strip compatibility coordinate.
+                # Let the production loop consume the first PlayerView and
+                # paint the actual candidate hit rectangles before posting
+                # the two mouse events.  This reads the same geometry used by
+                # the production TableScene, not a compatibility coordinate.
+                deadline_for_rect = time.monotonic() + 2
+                while (not tables or not tables[0]._skill_rects) and time.monotonic() < deadline_for_rect:
+                    time.sleep(0.01)
+                candidate_point = tables[0]._skill_rects[0].center
+                for event in _move_and_click(candidate_point):
                     if not _post(event):
                         return
+                if not _post(_click(candidate_point)):
+                    return
                 clicked_candidate = True
                 candidate_revision["value"] = view.get("state_revision")
             if clicked_candidate and view:
@@ -95,7 +116,7 @@ def test_formal_menu_practice_reaches_skill_selection_and_submits_through_event_
                         and "SELECT_SKILL" in view.get("skill_actions", ())
                     )
                 )
-            if clicked_candidate and accepted_view["value"] and any(call.get("type") == "SELECT_SKILL" for call in calls):
+            if clicked_candidate and accepted_view["value"] and any(call.get("type") == "CONFIRM_SKILL_SELECTION" for call in calls):
                 if not quit_posted:
                     if not _post(pygame.event.Event(pygame.QUIT)):
                         return
@@ -114,7 +135,7 @@ def test_formal_menu_practice_reaches_skill_selection_and_submits_through_event_
         driver.join(timeout=2)
         pygame.quit()
 
-    assert any(call.get("type") == "SELECT_SKILL" for call in calls)
+    assert any(call.get("type") == "CONFIRM_SKILL_SELECTION" for call in calls)
     assert accepted_view["value"]
 
 

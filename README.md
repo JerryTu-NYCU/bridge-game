@@ -1,6 +1,6 @@
 # Bridge Game
 
-目前版本是四人、兩隊、四輪的 Bridge-inspired 遊戲，保留既有 Bidding、合約、跟牌、13 墩與自訂計分規則。Phase 0–5.3、6A、6B、7A-1、7A-2、7B-1、7B-2、7C 與 7D 核心稽核已完成；目前 25/25 種正式功能牌皆有 Server handler：01–25（第 13 號有三張實體卡，共 27 張）。Phase 8A/8A.1、8B、8C、8C.1、8D、8E、8F.1 及 8F.1.1 GUI 工作已完成；Phase 8F.2、8F.3 尚未開始。
+目前版本是四人、兩隊、四輪的 Bridge-inspired 遊戲，保留既有 Bidding、合約、跟牌、13 墩與自訂計分規則。Phase 0–5.3、6A、6B、7A-1、7A-2、7B-1、7B-2、7C 與 7D 核心稽核已完成；目前 25/25 種正式功能牌皆有 Server handler：01–25（第 13 號有三張實體卡，共 27 張）。Phase 8A/8A.1、8B、8C、8C.1、8D、8E、8F.1 及 8F.1.1–8F.1.12 GUI 工作已完成；Phase 8G.1 已完成網路可行性／安全邊界分析與延遲回歸；Phase 8F.2、8F.3 尚未開始。
 
 ## 環境與安裝
 
@@ -16,7 +16,7 @@ python3 -m venv .venv
 python3 -m pip install -r requirements.txt
 ```
 
-本專案遊戲與 TCP prototype 只使用 Python standard-library；Pygame 供 Phase 8A–8F.1 GUI 使用。Phase 8E 的主選單、LAN 房間、單人練習、圖鑑、規則頁與設定頁仍只是既有 TCP Client／Server 的 GUI 入口，不擁有遊戲規則。Phase 8F.1 的圖片是可替換的 optional presentation layer，缺少素材時仍使用 vector fallback。
+本專案遊戲與 TCP prototype 只使用 Python standard-library；Pygame 供 Phase 8A–8F.1.10 GUI 使用。Phase 8E 的主選單、LAN 房間、單人練習、圖鑑、規則頁與設定頁仍只是既有 TCP Client／Server 的 GUI 入口，不擁有遊戲規則。Phase 8F.1.5–8F.1.10 的全畫面無固定面板牌桌、贏墩牌堆及技能回饋仍是可替換的 presentation layer，缺少素材時仍使用 vector fallback。
 
 若 Linux 沒有中文字型，請安裝 Noto CJK（例如 Ubuntu 的 `fonts-noto-cjk`），或以 `BRIDGE_GAME_FONT=/path/to/font.ttf` 指定可顯示繁中的字型。GUI 會依序尋找環境變數、常見 CJK 字型及 DejaVu fallback。
 
@@ -174,7 +174,7 @@ python3 -m bridge_game.network.server --host 127.0.0.1 --port 8765 --skills
 
 無技能 demo 移除 `--skills`。GUI 只使用伺服器授權的 `PLAYER_VIEW`；Phase 8C 的正常路徑由滑鼠按鈕完成，舊文字欄只在 `--debug-controls` 下顯示。Server 拒絕操作時會保留目前牌桌並等待下一個授權 View，不會由 GUI 自行修改遊戲狀態。
 
-Phase 8C 將正常遊戲操作改為滑鼠優先：手牌會依手牌數自適應排列，重疊時按可見層命中；第一次點牌只選取，右側按鈕確認出牌。叫牌、Pass、Skip、功能牌、目標、花色、合約、交換張數、05 秘密多選、Flash 白牌及 REPLAY_CARD 都由授權 View 產生的按鈕完成。文字指令欄預設隱藏，只能用 `--debug-controls` 作為除錯 fallback。
+Phase 8C 將正常遊戲操作改為滑鼠優先：手牌會依手牌數自適應排列，重疊時按可見層命中；Phase 8F.1.4 起第一次點牌只選取，第二次點擊同一張合法牌確認出牌。叫牌、Pass、Skip、功能牌、目標、花色、合約、交換張數、05 秘密多選、Flash 白牌及 REPLAY_CARD 都由授權 View 產生的按鈕完成。文字指令欄預設隱藏，只能用 `--debug-controls` 作為除錯 fallback。
 
 ### Phase 8C.1 GUI 穩定化驗收
 
@@ -315,26 +315,26 @@ Phase 6A/6B/7A-1/7A-2/7B-1/7B-2/7C 已在共用架構上正式註冊全部 25 �
 - `13 我想不到其他功能牌了`：POST_BIDDING 使用，本輪個人分數乘以 1.25，使用者的倍率跟著 Player ID 並在輪末結算。
 - `14 我說的蒜`：BEFORE_PLAY 秘密指定下一墩實際王牌，可指定四種花色或 NT；不改變原合約，下一墩結束後恢復。
 - `07 脫椅子`：BEFORE_PLAY 使用，授予本人本輪完整已完成牌海的私人查看權；輸入 `history`／`h` 不會消耗行動。
-- `05 窩咬歡牌`：BEFORE_PLAY 使用，輸入交換張數 1、2 或 3；四人秘密提交完成後依真實座位順時鐘原子交換。
+- `05 ROOM`：BEFORE_PLAY 使用，輸入交換張數 1、2 或 3；四人秘密提交完成後依真實座位順時鐘原子交換。
 - `02 讓我看看你多大`：BEFORE_PLAY 使用，指定尚未出牌且不是首引者的其他玩家；目標回合依最新手牌強制最大首引花色牌，沒有首引花色時嘗試最大王牌。
 - `17 光碟 DISC`：BEFORE_PLAY 秘密部署，透過共用 `EffectResolver` 抵銷下一個符合條件的其他技能首次生效；未觸發前只本人知道。
 - `20 敗者食塵`：BEFORE_PLAY 指定本墩尚未出牌的玩家。目標第一次合法出牌會公開撤回，原牌留回手牌，必須以 `REPLAY_CARD` 打出另一張合法牌；若沒有替代牌或已成功強制出牌則自然失效。
-- `16 上書大人可真機靈`：BEFORE_PLAY 秘密指定敵人；下一墩開始或第 13 墩輪末結算後，依共同取消判定原子交換雙方 Seat ID 與 Team ID，Player ID、手牌、技能及個人分數不變。
+- `16 尚書大人可真機靈`：BEFORE_PLAY 秘密指定敵人；下一墩開始或第 13 墩輪末結算後，依共同取消判定原子交換雙方 Seat ID 與 Team ID，Player ID、手牌、技能及個人分數不變。
 - `19 換我了啦`：BEFORE_PLAY 秘密部署；從部署當墩起追蹤其他固定 Player ID 的連續兩墩，成功後由持有人取得下一墩首引權。
-- `01 你休息一下`：BEFORE_BID 使用；使用者完成自己的叫牌後，下一位正常叫牌玩家直接 Pass，不開啟該玩家的技能窗口。
+- `01 世界`：BEFORE_BID 使用；使用者完成自己的叫牌後，下一位正常叫牌玩家直接 Pass，不開啟該玩家的技能窗口。
 - `03 讓我看看你多小`：BEFORE_PLAY 指定其他尚未出牌玩家；依最新手牌強制最小首引花色牌，否則嘗試最小王牌，與 02 共用強制牌及 DISC 機制。
 - `08 斤眩封`：BEFORE_PLAY 使用；使用者本輪增加 20 分，並把使用當下兩名敵人的固定 Player ID 加入私人牌海查看權；計分先加後乘。
 - `10 怪到積德`：BEFORE_PLAY 指定其他玩家；從對方 HELD 實體功能牌隨機轉移一張，使用者與原持有人私下得知卡名，不能立即再次使用。
 - `11 隱者之紫`：BEFORE_PLAY 私下指定一張普通牌；只向使用者回報該牌在某玩家手中或本輪牌海，查詢目前墩桌面上的牌則自然失效。
-- `04 聽說你牌很好`：BEFORE_PLAY 公開使用；只重洗所有玩家尚未出手的普通牌，保留各自張數並清除 06 公開狀態。
-- `06 嘿嘿嘿`：BEFORE_PLAY 指定其他玩家；Server 隨機公開目標最多三張未出手普通牌，直到目前墩結束。
-- `09 眼花撩亂`：BEFORE_PLAY 指定其他玩家；Server 保存目標本輪剩餘手牌的亂序顯示，Renderer 不自行排序。
+- `04 天堂製造`：BEFORE_PLAY 公開使用；只重洗所有玩家尚未出手的普通牌，保留各自張數並清除 06 公開狀態。
+- `06 六眼`：BEFORE_PLAY 指定其他玩家；Server 隨機公開目標最多三張未出手普通牌，直到目前墩結束。
+- `09 月讀`：BEFORE_PLAY 指定其他玩家；Server 保存目標本輪剩餘手牌的亂序顯示，Renderer 不自行排序。
 - `21 別天神`：BEFORE_PLAY 秘密指定四種花色之一；下一墩完成 19／16 等首引解析及首引者自己的立即技能後，由 Server 依最新手牌建立首引花色限制，正式首引牌仍決定實際 lead suit。
 - `18 預言家`：PRE_BIDDING 秘密預測 1–7 級正式合約；最終合約階級與花色／NT 完全相同時，本輪個人分數建立 1.25 倍率。全員 Pass 時本次預測失效，重新發牌但不重新抽候選牌。
 - `23 偶偶偶`／`24 奇奇奇`：BEFORE_PLAY 部署，僅檢查下一墩四張最終確認牌；全偶數（Q=12）或全奇數（A=1、J=11、K=13）時建立 1.5 倍率。撤回牌不列入判定。
 - `15 Flash`：BEFORE_PLAY 部署，下一墩所有普通手牌在 Server 端以每位玩家獨立的不透明 token 顯示為白牌；Client 只知道合法位置，出牌後才公開真實牌面。token 會在 04／05／重出牌等手牌變更後失效並重建，不能以牌名繞過 Server 驗證。
 - `12 誅伏賜死`：BEFORE_PLAY 指定本墩尚未出牌的其他玩家；Server 建立固定 Player ID 的贏墩資格集合，只比較使用者與目標。兩者都沒有本墩實際王牌或首引花色時，依點數再依黑桃、紅心、方塊、梅花比較。
-- `22 傑傑傑`：BEFORE_PLAY 秘密指定其他玩家及預測牌；只在目標完成 20 重出後的 `CARD_COMMITTED` 階段比對最終實體牌，命中才排除其本墩贏墩資格。
+- `22 黃金體驗鎮魂曲`：BEFORE_PLAY 秘密指定其他玩家及預測牌；只在目標完成 20 重出後的 `CARD_COMMITTED` 階段比對最終實體牌，命中才排除其本墩贏墩資格。
 - `25 乾坤大挪移`：BEFORE_PLAY 秘密指定其他玩家；下一個墩界或輪末以 `activation_sequence` 原子交換 Seat ID，不交換 Team ID、Player ID、手牌、技能或分數。
 
 12、22、25 的部署及未命中結果維持私人；12 的決鬥成立、22 命中及 25 實際座位交換才公開必要事件。三者都經過共用 DISC 入口；自然失效不消耗 DISC。
@@ -426,6 +426,62 @@ python3 -m compileall -q bridge_game tests
 git diff --check
 ```
 
+### Phase 8F.1.11 單人練習與指定技能情境
+
+正式主選單的「單人練習」現在提供一般無技能、隨機功能牌、指定功能牌測試及自訂功能牌分配四種模式。指定功能牌列表直接讀取 `SkillRegistry` 的 25 張正式技能名稱與描述，並連結到既有受信任 `SCENARIOS`；Server 仍負責建立合法 GameState，Bot 仍只透過自己的 `PlayerView` 及 Action API 操作。
+
+```bash
+# 正式主選單：單人練習 → 指定功能牌測試
+./.venv/bin/python -m bridge_game.gui
+
+# CLI trusted scenario 仍可用於診斷或自動化
+./.venv/bin/python -m bridge_game.gui --demo --skills --scenario scenario_11 --name Alice --animation-speed off
+./.venv/bin/python -m bridge_game.testing.scenarios --scenario scenario_15 --all-bots --seed 915
+```
+
+自訂練習可為 P1（真人）及 P2–P4（Bot）設定第一輪候選功能牌；13 號受 3 張實體卡限制，其餘技能各 1 張，Server 會驗證 `SkillPool` 守恆。牌桌 Escape 選單提供「重新開始目前情境」及「重新選擇測試情境」，會清理舊 TCP Client、Server、Bot、GUI Selection Controller、動畫及私人通知，再建立新 Session。固定 Seed 可重現同一場練習，留白則為該場產生新的隨機 Seed。
+
+完整情境清單、25 張技能的建議操作、組合情境及擴充方式見 [SCENARIO_GUIDE.md](SCENARIO_GUIDE.md)。本階段沒有新增規則、技能效果、遠端 scenario 注入、媒體播放或 Phase 8F.2 功能。
+
+### Phase 8F.1.12 牌桌操作區簡化
+
+一般遊戲流程現在只有一張完整牌桌。等待、正常出牌、叫牌、Pending、ROOM、重出、技能參數及錯誤狀態不再繪製中央大型操作面板；中央只保留目前墩、必要的首引提示及動畫。操作提示與必要按鈕集中在右下方的隱形幾何錨點，直接繪製於牌桌背景，普通牌及功能牌仍維持原本的滑鼠兩次點擊流程。
+
+左上角顯示輪次、墩次、合約、莊家、合約王牌、本墩實際王牌及隊伍分數；右上角保留公開獎勵與最近公開事件。技能三選一、私人牌海、結算等獨立畫面仍可使用暫時性介面。`TableLayout` 的 `OPERATION`、`trick_card_rects()` 與 `trick_pile_rects()` 共用幾何來源，確保控制項不遮擋中央牌區、贏墩牌堆、手牌或功能牌。
+
+本階段新增 `tests/test_gui_phase8f112.py` 的牌桌碰撞、等待／Pending 無中央面板、叫牌／技能參數右下控制及 13 張手牌命中測試；驗收圖放在 `artifacts/phase8f112/`，並標示 Static Preview、TCP Headless 或 Desktop Event Loop 類型。
+
+### Phase 8G.1 網路可行性、安全邊界與延遲回歸
+
+本階段沒有選定最終跨網路部署方式，也沒有修改防火牆、WSL、路由器或將
+Server 暴露到公網。既有 `0.0.0.0` LAN bind、GUI 建房與 `--connect` 入口仍
+可在操作者確認的私人 LAN／私人 Tailscale tailnet 內做後續實測；目前尚未
+完成兩台實體電腦的 Tailscale 或 WSL 跨機驗收。詳細矩陣與限制見
+[PHASE8G1_NETWORK.md](PHASE8G1_NETWORK.md)。
+
+遠端 JOIN 現在只接受玩家名稱，不能傳入 scenario、seed、普通手牌、功能牌
+候選或 Bot policy。這些練習條件仍只能由本機受信任 `GameServer` 建構時注入。
+GUI Session 對舊 `PLAYER_VIEW` 以 `state_revision` 防回退；延遲 ActionResult／
+View 不會造成永久 Pending、重複操作或重新出現中央等待面板。新增
+`tests/test_phase8g1_network.py` 覆蓋遠端初始化拒絕、訊息順序及實際 TCP 延遲
+遊戲。
+
+Phase 8G.1 試驗指令：
+
+```bash
+./.venv/bin/python -m bridge_game.network.server --host 0.0.0.0 --port 8765 --debug
+./.venv/bin/python -m bridge_game.gui --connect --host <TAILSCALE_IPV4> --port 8765 --name Alice
+./.venv/bin/python -m bridge_game.network.client --host <TAILSCALE_IPV4> --port 8765 --name Bob
+```
+
+上述指令只提供操作性測試入口；Tailscale 安裝位置、WSL2 NAT／forwarding、
+ACL 與 Firewall 可達性仍須由操作者自行確認，不代表正式部署方案。
+
+Phase 8G.1 驗收為完整 `464 passed、0 failed、0 skipped`；無技能與技能模式
+各 10 場 TCP stress 均為 10/10 完成，沒有 timeout 或 abort。新增測試使用
+受控 40ms localhost 接收延遲完成完整四人遊戲；跨電腦 Tailscale／WSL 仍未
+宣稱驗收通過。
+
 目前進度：
 
 - Phase 0–5.1：已完成。
@@ -433,6 +489,7 @@ git diff --check
 - Phase 5.2 連線穩定性修正：外接真人模式不再套用自動化整場 timeout；拒絕 Action 後補送 PlayerView，並加入可選 TCP 斷線診斷與慢速真人替代 Client 測試。
 - Phase 6A/6B/7A-1/7A-2/7B-1/7B-2/7C：25/25 種技能皆已完成 Server handler、Action API、PlayerView 與必要 Bot/情境測試；技能池仍為 27 張實體卡。
 - 跨電腦 LAN：尚未實測；目前已驗證 GUI 建立 `0.0.0.0` LAN bind、localhost TCP 房間流程與提示用的 LAN IPv4 探測，但未宣稱任何跨電腦地址可達。
+- Phase 8G.1：已完成遠端練習初始化欄位拒絕、GUI 延遲 View revision 防回退、實際 TCP 延遲遊戲與 Tailscale／WSL 可行性限制文件；跨電腦仍未宣稱通過。
 - Phase 8A/8A.1：已完成 Pygame 俯瞰式牌桌基礎、卡牌／技能牌元件、PlayerView adapter、固定邏輯畫布縮放、滑鼠座標轉換、F1–F10 預覽場景、集中式牌桌幾何、技能牌自動換行／Tooltip、headless PNG 輸出與 GUI regression tests。
 - Phase 8B/8C：已加入非阻塞 `GuiNetworkSession`、`GuiActionController`、真正 TCP `PLAYER_VIEW`／`EVENT`／`ACTION_RESULT` 接收、`--demo` 一真人加三 Bot 啟動入口、自適應 13 張手牌、重疊命中測試、滑鼠優先叫牌／出牌／技能參數面板、私人牌海／輪末面板，以及既有 trusted scenario 的 `--scenario` GUI 入口。
 - Phase 8D：已完成不阻塞的 delta-time 動畫、事件回饋、normal／fast／off 模式與視覺回歸。
@@ -440,14 +497,67 @@ git diff --check
 - Phase 8F.1：已完成 `AssetManager`、`assets/manifest.json`、cwd-independent cache、等比例 contain/cover、缺少／損壞素材 fallback、普通牌／功能牌共用圖片掛點、主選單／牌桌／圖鑑的低風險視覺整理、資產預覽 CLI、[ASSET_GUIDE.md](ASSET_GUIDE.md) 與 [ASSET_REQUIREMENTS.md](ASSET_REQUIREMENTS.md)。現有十種預覽、TCP action、PlayerView privacy、動畫及事件流程均保留。
 - Phase 8F.1.1：已修正正式主選單單人練習與 CLI Demo 的 GUI intent 派送差異；兩者共用 `submit_gui_intent()`，正式入口可透過滑鼠送出 `SELECT_SKILL` 並收到新 PlayerView。新增正式 `run_application()`／Pygame Event Queue／TCP 回歸測試、三選一狀態提示及完整可捲動功能牌圖鑑詳細資訊。
 - Phase 8F.1.2：修正每輪新建 `Deck` 後未呼叫 `shuffle()`，造成四輪重複同一組普通手牌的問題。現在整場遊戲共用同一個 RNG 並於每次發牌推進狀態；明確提供 seed 仍可重現，正式 GUI 單人練習未提供 seed 時會產生本場專用隨機 seed。新增四輪發牌、全員 Pass 重新發牌、正式主選單入口、TCP PlayerView 與 GUI 手牌一致性測試。
+- Phase 8F.1.10：已移除舊 Phase 8A 不可見座標命中相容層；`BEFORE_PLAY`／`BEFORE_BID` 的普通牌與叫牌採確認後由 `SKIP_SKILL` → 最新 `PlayerView` → 正式 Action 的單一協調流程，特殊技能窗口仍維持明確操作。第 11 號隱者之紫的私人查詢事件會在正確 Client 的本輪紫色結果列及紀錄視窗持續呈現；新增空白區、同步、私人事件與真正 TCP GUI 回歸測試。
+- Phase 8F.1.11：已加入正式主選單的四種單人練習模式、25 張資料驅動指定技能列表、既有 trusted scenario 對應、自訂 P1–P4 初始功能牌候選、13 號三張實體卡／其餘一張的 Server 守恆驗證、固定或隨機 Seed、scenario-aware Bot 及牌桌 Escape 選單的情境重開／重選。新增 [SCENARIO_GUIDE.md](SCENARIO_GUIDE.md)；正式遊戲規則、TCP Protocol、PlayerView 隔離及 GUI 牌桌流程均保留。
+- Phase 8F.1.3–8F.1.4：已由 `SkillRegistry` 統一 01、04、05、06、09、16、22 的正式玩家可見名稱，新增 [SKILL_ART_DIRECTION.md](SKILL_ART_DIRECTION.md) 記錄致敬方向；新增共用 `CardSelectionController`，讓候選功能牌、無參數持有功能牌與普通牌採第一次選取、第二次同牌確認，並保留參數技能、ROOM 多選、Flash token、REPLAY_CARD、叫牌及既有 PlayerView／Action API。
 - Phase 7A-1：已完成五張代表卡及其共用窗口、資訊隔離、Bot、指定情境與 TCP Integration Test。
 - Phase 7A-2：已完成 04、06、09；包含普通牌原子重洗、限時公開手牌、Server 管理的亂序顯示、Bot、指定情境與回歸測試。
 - Phase 7B-1：已完成 14、19、21；包含合約王牌與本墩實際王牌分離、固定 Player ID 連勝追蹤、延遲首引權轉移、首引花色的 Server 強制驗證、DISC 組合、Bot、指定情境與 TCP Integration Test。
 - Phase 7B-2：已完成 15 Flash、18 預言家、23 偶偶偶、24 奇奇奇；包含 PRE_BIDDING、最終牌奇偶判定、四倍率 Decimal 結算、Flash Server opaque token、TCP PlayerView 資訊隔離、Bot 與指定情境 TCP Integration Test。
-- Phase 7C：已完成 12 誅伏賜死、22 傑傑傑、25 乾坤大挪移；包含共用贏墩資格集合、特殊決鬥比較、20 重出後最終牌預測、16/25 activation sequence、輪末座位交換、PlayerView 與 TCP 情境測試。
+- Phase 7C：已完成 12 誅伏賜死、22 黃金體驗鎮魂曲、25 乾坤大挪移；包含共用贏墩資格集合、特殊決鬥比較、20 重出後最終牌預測、16/25 activation sequence、輪末座位交換、PlayerView 與 TCP 情境測試。
 - Phase 7D：完成 25 張技能的規則、生命周期、資訊隔離、TCP 與守恆稽核。修正 12 在墩結束前過早回收、受信任情境的 REWARD 所有權，以及私人事件環形緩衝區在輪末漏送事件的問題；補充 82 個指定情境的完整 TCP 回歸與 7D regression tests。
 
-已知限制：沒有 reconnect、身份驗證、LAN discovery、觀戰或正式 AI 接管；Phase 8E 的持久化只限本機 GUI 偏好設定，沒有遊戲狀態保存。Phase 8F.1 尚未提供正式美術、Logo、音效或安裝程式；可替換素材仍由 `assets/manifest.json` 指定，缺少時使用 vector fallback；跨電腦 LAN 仍未正式驗收。部分極複雜技能參數仍依授權 View 顯示的候選值操作；Bot 只用於開發測試。Flash 下 05 私人交換結果目前採「只通知送出／收到張數」的暫定規則；18 全員 Pass 預測仍採暫不允許的暫定規則；部分尚未確認的技能衝突順序仍集中保留為暫定規則。V4.1 其他尚未確認的規則仍維持待確認。
+已知限制：沒有 reconnect、身份驗證、LAN discovery、觀戰或正式 AI 接管；Phase 8E 的持久化只限本機 GUI 偏好設定，沒有遊戲狀態保存。Phase 8F.1.5–8F.1.10 仍使用暫定 vector/table art，尚未提供正式 Logo、音效或安裝程式；可替換素材仍由 `assets/manifest.json` 指定，缺少時使用 vector fallback；跨電腦 LAN 仍未正式驗收。部分極複雜技能參數仍依授權 View 顯示的候選值操作；Bot 只用於開發測試。Flash 下 05 私人交換結果目前採「只通知送出／收到張數」的暫定規則；18 全員 Pass 預測仍採暫不允許的暫定規則；部分尚未確認的技能衝突順序仍集中保留為暫定規則。V4.1 其他尚未確認的規則仍維持待確認。
+
+## Phase 8F.1.3–8F.1.4 GUI 操作修正
+
+- 技能 01、04、05、06、09、16、22 的玩家可見名稱已由 `SkillRegistry` 統一為：`世界`、`天堂製造`、`ROOM`、`六眼`、`月讀`、`尚書大人可真機靈`、`黃金體驗鎮魂曲`。Skill ID、Instance ID、效果與規則不變；致敬方向記錄於 `SKILL_ART_DIRECTION.md`。
+- 正式主選單、CLI `--demo`、CLI `--connect` 及 Network GUI 共用 `submit_gui_intent()`。普通牌、候選技能及無參數持有技能採同一張牌連續兩次點擊確認；第一次只選取，第二次才送既有 Action API。
+- 參數技能仍在第二次點擊後進入既有目標／參數流程；ROOM 多選、Flash 不透明 token、敗者食塵重出及叫牌控制維持原有專用流程。
+- 選取狀態綁定 Player ID、Action Window、State Revision 與卡牌／技能實體識別；操作送出後阻止重複提交，拒絕後解除 Pending 並允許重試。
+
+## Phase 8F.1.5–8F.1.8 全畫面牌桌與贏墩牌堆
+
+`TableScene` 現在以整個 1280×720 邏輯畫布的深綠牌桌為主要操作區；玩家面板、中央十字出牌區、普通手牌、功能牌、公開資訊及情境式操作元件都使用 `bridge_game.gui.layout.TableLayout` 的同一份幾何資料。三選一改在牌桌中央顯示放大的候選卡，普通牌與持有功能牌仍保留 Phase 8F.1.4 的第一次選取、第二次確認及共用 `submit_gui_intent()`。
+
+每位玩家前方的贏墩牌堆由授權 `PlayerView.completed_tricks` 和 `private_trick_history` 投影：未取得牌海權限的 Client 只看到牌背及墩數；具備 `private_history_access` 的 Client 會直接看到翻面牌堆，點擊後可展開已完成墩。新增欄位只表示「本人是否獲授權查看牌海」，不包含其他玩家資料或牌面映射。Server 仍是唯一的贏墩者、牌海及計分權威。
+
+四張正式完成牌的收牌動畫使用 `TrickCollectionMotion`，以輪次／墩次／Winner Player ID 去重，不阻塞 Pygame 或 TCP。`normal`、`fast`、`off` 三種模式均可使用；`off` 直接呈現最終牌堆。跨輪會清除牌堆、展開視窗及舊動畫，座位交換時依固定 Player ID 重新映射位置。
+
+新版 headless 截圖及分類記錄位於 `artifacts/phase8f15_18/`；正式桌面視窗與 TCP 驗證需使用具備 socket／display 權限的環境。啟動指令：
+
+```bash
+./.venv/bin/python -m bridge_game.gui
+./.venv/bin/python -m bridge_game.gui --demo --skills --name Human --animation-speed normal
+```
+
+本階段沒有修改遊戲規則、GameEngine、SkillEngine、Action API 或新增 GUI 狀態帳本；`private_history_access` 是為了讓「已有權限但尚未完成任何一墩」的 Client 也能正確顯示翻面狀態的最小 PlayerView 授權欄位。
+
+## Phase 8F.1.9 無固定面板牌桌與技能回饋
+
+牌桌現在只有一個 1280×720 felt 主要 Block。`TableLayout.TABLE` 覆蓋整個邏輯畫布；輪次／合約／隊伍分數、四位玩家身份、中央十字出牌、四方贏墩牌堆、自己的普通手牌與功能牌都直接繪製在桌面錨點上。原本的「公開資訊」、「操作」、「我的普通手牌」、「我的功能牌」四個永久 `draw_panel()` 已移除；`HAND`、`SKILLS`、`SIDE_INFO` 只保留集中式排列與 hit testing 幾何，`ACTION_PANEL` 只有在叫牌、秘密交換、技能參數或錯誤時作短暫浮動控制。遊戲選單是上方小型入口，完整選單仍由 `NetworkTableScene` 管理。
+
+普通牌約為 `70×88`，13 張會在 `HAND` 錨點自適應重疊；功能牌在右下直接以兩欄排列，數量增加時沿用捲動狀態。四位玩家牌堆、07／08 授權翻面、ROOM 多選、Flash 白牌、20 重出、兩次點擊選牌及 TCP PlayerView 邏輯均保留。公開六眼牌只從授權 `public_hand_exposures` 顯示在對應玩家附近。
+
+技能回饋分成短暫發動／效果通知與由授權 View 維持的持續 badge。25 種技能均有 `SKILL_FEEDBACK_SPECS` 檢查表；技能通知約 3.8 秒、一般事件約 2.6 秒，`normal`／`fast`／`off` 只改變 presentation 動畫，不延遲 Server 或 Bot。重複 EVENT 仍以事件 envelope 去重，新的 PlayerView 不會清除仍存在的 Flash、月讀、牌海權限、倍率或其他授權持續效果；秘密陷阱只有合法 private event 或公開成功／抵銷事件才會顯示。
+
+Phase 8F.1.9 預覽與素材記錄位於 `artifacts/phase8f19/`，包含單一牌桌、13 張手牌、功能牌、中央出牌、牌堆、公開通知、浮動控制、技能狀態、07／08、Flash、DISC、換位及 Layout 標記圖。這些截圖分別標示 static preview、headless TCP 或真正桌面視窗驗證類型，不把靜態圖宣稱為完整動畫流暢度驗收。Phase 8F.1.12 進一步移除一般流程的中央操作背景，控制項只使用右下角小型按鈕，提示與公開資訊直接繪製在同一張牌桌上。
+
+## Phase 8F.1.10 GUI 操作同步與隱者之紫結果
+
+正式牌桌已移除只為舊 Phase 8A 測試保留的不可見手牌／功能牌座標命中區。測試現在從 `TableScene` 的實際 `TableLayout` 卡牌矩形取得點擊位置；新版空白區不會意外選牌，縮放仍先透過 `Viewport.to_logical()` 轉回邏輯畫布。
+
+普通出牌與叫牌在可選技能的 `BEFORE_PLAY`／`BEFORE_BID` 窗口採兩次確認：第一次點擊只選取，第二次確認後由共用 `submit_gui_intent()` 先送一次授權的 `SKIP_SKILL`，等 `ActionResult` 與下一個 `PlayerView` 後再以最新合法資料送出原本的 `PLAY_CARD`、`REPLAY_CARD`、`BID` 或 `PASS`。GUI 不猜測 revision／action window，也不會在原牌失效時替玩家改選另一張。`PRE_BIDDING`、`POST_BIDDING`、三選一、ROOM 秘密交換、技能參數及 REPLAY 仍使用各自的明確操作。
+
+第 11 號「隱者之紫」的 Server 私人 `SKILL_CARD_LOCATION_RESULT`／失效事件由既有 TCP `EVENT` 私人通道傳給正確 Client；GUI 會將結果存入本輪 client-local 紀錄、以紫色小型結果列顯示，並可開啟「查看隱者之紫」查看最近紀錄。結果與約 1.8 秒技能演出分離，成功通知至少保留 6 秒，下一個 PlayerView、Bot 行動或重繪不會清除；換輪會清除。其他 Client 不會收到查詢參數或結果。
+
+Phase 8F.1.10 的驗收素材位於 `artifacts/phase8f110/`，各檔案標示為 static preview、TCP headless 或 desktop event-loop validation；截圖不代表正式美術素材。常用啟動方式：
+
+```bash
+./.venv/bin/python -m bridge_game.gui
+./.venv/bin/python -m bridge_game.gui --demo --skills --name Human --animation-speed normal
+./.venv/bin/python -m bridge_game.gui --demo --skills --scenario scenario_11 --name Human --animation-speed off
+```
 
 ## 執行測試
 
@@ -514,4 +624,4 @@ python3 -m pytest -q
 
 ## 開發規範
 
-請先閱讀 `AGENTS.md`。目前 Phase 4A LAN bind 準備、Phase 4B 開發用 Bot／Stress Test、Phase 4C Network Terminal 四方形牌桌、Phase 5 功能牌共用架構、Phase 6A–7D 技能效果、Phase 8A–8E GUI 應用程式入口、Phase 8F.1 可替換素材／視覺修正、Phase 8F.1.1 正式主選單練習整合修正及 Phase 8F.1.2 發牌 RNG 修正已完成；真正跨電腦 LAN 實測、身份驗證、重連仍未完成。不可把 Bot 當成正式 AI 或 Reconnect，也不要開始 Phase 8F.2、8F.3 或 Phase 9。
+請先閱讀 `AGENTS.md`。目前 Phase 4A LAN bind 準備、Phase 4B 開發用 Bot／Stress Test、Phase 4C Network Terminal 四方形牌桌、Phase 5 功能牌共用架構、Phase 6A–7D 技能效果、Phase 8A–8E GUI 應用程式入口、Phase 8F.1 可替換素材／視覺修正、Phase 8F.1.1–8F.1.4 操作及發牌修正、Phase 8F.1.5–8F.1.8 全畫面牌桌／贏墩牌堆／牌海翻面、Phase 8F.1.9 無固定面板牌桌／技能視覺回饋、Phase 8F.1.10 舊座標移除／正常行動自動跳過技能／隱者之紫私人結果、Phase 8F.1.11 正式主選單指定技能／自訂練習已完成；真正跨電腦 LAN 實測、身份驗證、重連仍未完成。不可把 Bot 當成正式 AI 或 Reconnect，也不要開始 Phase 8F.2、8F.3 或 Phase 9。

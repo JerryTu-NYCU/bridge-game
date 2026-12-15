@@ -25,6 +25,7 @@ class DesignTokens:
     red: tuple = (193, 65, 67)
     green: tuple = (67, 199, 143)
     blue: tuple = (83, 163, 222)
+    purple: tuple = (184, 111, 218)
     warning: tuple = (238, 181, 77)
     disabled: tuple = (93, 103, 101)
     border: tuple = (77, 103, 95)

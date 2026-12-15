@@ -7,12 +7,18 @@ the authorized PlayerView renderer.
 
 from dataclasses import dataclass
 
-from bridge_game.gui.actions import GuiActionController, GuiInputError, submit_gui_intent
+from bridge_game.gui.actions import (
+    GuiActionController,
+    GuiInputError,
+    resume_deferred_gui_intent,
+    submit_gui_intent,
+)
 from bridge_game.gui.preview import preview_view
 from bridge_game.gui.settings import BOT_SPEEDS, WINDOW_SIZES, GuiSettings, SettingsStore
 from bridge_game.gui.widgets.button import Button
 from bridge_game.gui.widgets.panel import draw_panel, draw_text, draw_wrapped_text, wrap_text
 from bridge_game.gui.widgets.skill_card import draw_skill_card
+from bridge_game.gui.practice import practice_combinations, practice_scenarios
 from bridge_game.skills.registry import build_default_registry
 
 
@@ -272,39 +278,212 @@ class PracticeSetupScene(FormScene):
         super().__init__(*args)
         settings = self.context["settings"]
         self.name = TextField(self.pygame, (360, 220, 560, 42), settings.player_name)
-        self.skills = True
+        self.seed = TextField(self.pygame, (650, 435, 270, 42), "")
+        self.modes = ("normal", "skills", "scenario", "custom")
+        self.mode_labels = {
+            "normal": "一般練習（無技能）",
+            "skills": "功能牌練習（隨機）",
+            "scenario": "指定功能牌測試",
+            "custom": "自訂功能牌分配",
+        }
+        self.mode = "skills"
         self.speed_index = BOT_SPEEDS.index(settings.bot_speed) if settings.bot_speed in BOT_SPEEDS else 1
-        self.scenarios = [None, "scenario_15", "scenario_05", "scenario_20", "scenario_16", "scenario_07"]
-        self.scenario_index = 0
+        self.selected_scenario = None
+        self.custom_assignments = {player_id: [] for player_id in ("P1", "P2", "P3", "P4")}
+
+    @property
+    def skills(self):
+        """Compatibility property for existing callers and tests."""
+        return self.mode != "normal"
+
+    def on_enter(self):
+        selection = self.context.pop("practice_selection", None)
+        if selection:
+            self.selected_scenario = selection.get("scenario")
+            if selection.get("custom_assignments") is not None:
+                self.custom_assignments = {
+                    player_id: list(numbers)
+                    for player_id, numbers in selection["custom_assignments"].items()
+                }
+                self.mode = "custom"
+            elif self.selected_scenario:
+                self.mode = "scenario"
 
     def draw(self, surface):
-        self.draw_form(surface, "單人練習", "本機自動啟動一個 Server 與三個既有 Bot；遊戲仍使用真正 TCP Action API。")
+        self.draw_form(surface, "單人練習", "本機啟動真正 TCP Server 與三個 Bot；選擇的情境只由受信任本機 Server 建立。")
         self.name.draw(surface, self.fonts, self.theme, "玩家名稱")
-        self.button(surface, "skills", (360, 315, 270, 42), "功能牌模式" if self.skills else "無技能模式", selected=self.skills)
-        self.button(surface, "speed", (650, 315, 270, 42), f"Bot 速度：{BOT_SPEEDS[self.speed_index]}")
-        scenario = self.scenarios[self.scenario_index] or "一般遊戲"
-        self.button(surface, "scenario", (360, 390, 560, 42), f"指定情境：{scenario}", enabled=self.skills)
+        self.button(surface, "mode", (360, 315, 560, 42), f"模式：{self.mode_labels[self.mode]}", selected=self.mode != "normal")
+        self.button(surface, "speed", (360, 375, 270, 42), f"Bot 速度：{BOT_SPEEDS[self.speed_index]}")
+        scenario_label = "選擇 25 種功能牌測試情境"
+        if self.selected_scenario:
+            scenario_label = f"指定情境：{self.selected_scenario.scenario_id}／#{self.selected_scenario.skill_number:02d} {self.selected_scenario.name}"
+        custom_count = sum(len(values) for values in self.custom_assignments.values())
+        custom_label = f"自訂分配：已配置 {custom_count} 張（點擊進入設定）"
+        self.button(surface, "scenario", (650, 375, 270, 42), scenario_label, enabled=self.mode == "scenario")
+        self.button(surface, "custom", (360, 435, 270, 42), custom_label, enabled=self.mode == "custom")
+        self.seed.draw(surface, self.fonts, self.theme, "固定 Seed（空白為隨機）")
+        # Keep the original practice button centre (640, 504) so existing
+        # keyboard/mouse automation and saved instructions remain valid.
         self.button(surface, "start", (520, 480, 240, 48), "開始練習")
         self.back_button(surface)
-        if self.error: draw_wrapped_text(surface, self.pygame, self.error, self.pygame.Rect(330, 540, 620, 45), self.theme, 13, self.theme.warning)
+        if self.error: draw_wrapped_text(surface, self.pygame, self.error, self.pygame.Rect(330, 575, 620, 38), self.theme, 13, self.theme.warning)
+        if self.mode == "scenario" and self.selected_scenario:
+            draw_wrapped_text(surface, self.pygame, self.selected_scenario.purpose, self.pygame.Rect(370, 485, 540, 24), self.theme, 11, self.theme.muted)
 
     def handle_event(self, event):
         self.name.event(event)
         if event.type == self.pygame.MOUSEBUTTONDOWN and event.button == 1:
             name = self.click(event.pos)
-            if name == "skills": self.skills = not self.skills
+            if name == "mode":
+                self.mode = self.modes[(self.modes.index(self.mode) + 1) % len(self.modes)]
+                if self.mode != "scenario": self.selected_scenario = None
+            elif name == "scenario":
+                self.manager.push(PracticeScenarioScene)
+            elif name == "custom":
+                self.manager.push(CustomPracticeScene)
             elif name == "speed": self.speed_index = (self.speed_index + 1) % len(BOT_SPEEDS)
-            elif name == "scenario": self.scenario_index = (self.scenario_index + 1) % len(self.scenarios)
             elif name == "start":
                 try:
                     settings = self.context["settings"]
                     settings.player_name = self.name.value.strip() or "Human"
                     settings.bot_speed = BOT_SPEEDS[self.speed_index]
                     self.context["store"].save(settings)
-                    self.context["session"].start_practice(settings.player_name, self.skills, bot_delay={"slow": .35, "normal": .15, "fast": .03}[settings.bot_speed], scenario=self.scenarios[self.scenario_index] if self.skills else None)
+                    seed_text = self.seed.value.strip()
+                    seed = int(seed_text) if seed_text else None
+                    self.context["session"].start_practice(
+                        settings.player_name,
+                        skills_enabled=self.mode != "normal",
+                        seed=seed,
+                        bot_delay={"slow": .35, "normal": .15, "fast": .03}[settings.bot_speed],
+                        scenario=self.selected_scenario.scenario_id if self.mode == "scenario" and self.selected_scenario else None,
+                        custom_assignments=self.custom_assignments if self.mode == "custom" else None,
+                        practice_mode=self.mode,
+                    )
                     self.manager.switch(LobbyScene)
                 except (OSError, ConnectionError, ValueError) as error:
                     self.error = f"無法啟動本機練習：{error}"
+        return super().handle_event(event)
+
+
+class PracticeScenarioScene(BaseScene):
+    """Scrollable, data-driven selector for all 25 trusted skill scenarios."""
+
+    def __init__(self, *args):
+        super().__init__(*args)
+        self.items = practice_scenarios() + practice_combinations()
+        self.scroll = 0
+        self.selected = None
+
+    def draw(self, surface):
+        self.background(surface, "指定功能牌測試", "每張卡連結到既有 trusted Server scenario；後續操作仍由正式 TCP Action API 驗證。")
+        list_rect = self.pygame.Rect(40, 160, 820, 450)
+        detail_rect = self.pygame.Rect(885, 160, 355, 450)
+        draw_panel(surface, self.pygame, list_rect, self.theme, title="25 種功能牌", accent=self.theme.blue)
+        draw_panel(surface, self.pygame, detail_rect, self.theme, title="測試說明", accent=self.theme.gold)
+        self.buttons = {}
+        for index, item in enumerate(self.items):
+            x = list_rect.x + 18 + (index % 3) * 258
+            y = list_rect.y + 42 + (index // 3) * 94 - self.scroll
+            if y < list_rect.y + 36 or y > list_rect.bottom - 82:
+                continue
+            rect = self.pygame.Rect(x, y, 242, 82)
+            card = {
+                "skill_number": item.skill_number,
+                "name": item.name,
+                "strength": item.strength,
+                "effect_summary": item.effect_summary,
+                "public_or_trap": "trap" if item.skill_number >= 14 else "public",
+            }
+            if item.skill_number:
+                draw_skill_card(surface, self.pygame, rect, self.theme, card, selected=self.selected == item, enabled=True, hovered=self.hovered_button == item.scenario_id)
+            else:
+                fill = self.theme.gold if self.selected == item else self.theme.panel_alt
+                self.pygame.draw.rect(surface, fill, rect, border_radius=self.theme.card_radius)
+                self.pygame.draw.rect(surface, self.theme.gold, rect, width=2, border_radius=self.theme.card_radius)
+                draw_text(surface, self.pygame, "組合情境", rect.x + 10, rect.y + 10, self.theme, 12, self.theme.muted)
+                draw_text(surface, self.pygame, item.name, rect.x + 10, rect.y + 32, self.theme, 13, self.theme.black if self.selected == item else self.theme.cream, True)
+            self.buttons[item.scenario_id] = Button(rect, item.name)
+        if self.selected:
+            draw_wrapped_text(surface, self.pygame, f"情境：{self.selected.scenario_id}\n目的：{self.selected.purpose}\n操作：{self.selected.operation_hint}", self.pygame.Rect(905, 215, 315, 185), self.theme, 14, self.theme.cream)
+            self.button(surface, "choose", (930, 485, 265, 44), "使用此測試情境", selected=True)
+        else:
+            draw_wrapped_text(surface, self.pygame, "點擊一張功能牌查看測試目的與建議操作。選定後回到單人練習設定頁開始。", self.pygame.Rect(905, 215, 315, 150), self.theme, 14, self.theme.cream)
+        self.button(surface, "scroll_hint", (905, 425, 265, 32), "滾輪查看更多", enabled=False)
+        self.back_button(surface)
+
+    def handle_event(self, event):
+        if event.type == self.pygame.MOUSEWHEEL:
+            self.scroll = max(0, min(700, self.scroll - event.y * 70))
+            return True
+        if event.type == self.pygame.MOUSEBUTTONDOWN and event.button == 1:
+            name = self.click(event.pos)
+            selected = next((item for item in self.items if item.scenario_id == name), None)
+            if selected:
+                self.selected = selected
+                return True
+            if name == "choose" and self.selected:
+                self.context["practice_selection"] = {"scenario": self.selected}
+                self.manager.pop()
+                return True
+        return super().handle_event(event)
+
+
+class CustomPracticeScene(BaseScene):
+    """Small trusted assignment editor; cards are only initial offers."""
+
+    def __init__(self, *args):
+        super().__init__(*args)
+        self.registry = build_default_registry().all()
+        self.player_ids = ("P1", "P2", "P3", "P4")
+        self.player_index = 0
+        self.assignments = {player_id: [] for player_id in self.player_ids}
+
+    def draw(self, surface):
+        self.background(surface, "自訂功能牌練習", "設定只建立第一輪的合法技能候選；Server 仍保留 27 張實體牌及完整 SkillPool 守恆。")
+        panel = self.pygame.Rect(40, 160, 1200, 450)
+        draw_panel(surface, self.pygame, panel, self.theme, title="點擊功能牌加入／移除目前玩家的候選", accent=self.theme.gold)
+        self.buttons = {}
+        for index, player_id in enumerate(self.player_ids):
+            rect = self.pygame.Rect(70 + index * 280, 205, 250, 38)
+            self.button(surface, f"player:{player_id}", rect, f"{player_id}（{len(self.assignments[player_id])}/3）", selected=self.player_index == index)
+        current = self.player_ids[self.player_index]
+        for index, definition in enumerate(self.registry):
+            x = 70 + (index % 5) * 224
+            y = 270 + (index // 5) * 55
+            rect = self.pygame.Rect(x, y, 210, 52)
+            selected = definition.skill_number in self.assignments[current]
+            self.button(surface, f"card:{definition.skill_number}", rect, f"#{definition.skill_number:02d} {definition.name}", selected=selected, enabled=(selected or len(self.assignments[current]) < 3))
+        self.button(surface, "clear", (70, 555, 180, 40), "清空目前玩家")
+        self.button(surface, "done", (875, 555, 250, 40), "完成自訂分配", selected=True)
+        self.back_button(surface)
+
+    def handle_event(self, event):
+        if event.type == self.pygame.MOUSEBUTTONDOWN and event.button == 1:
+            name = self.click(event.pos)
+            if name and name.startswith("player:"):
+                self.player_index = self.player_ids.index(name.split(":", 1)[1])
+                return True
+            if name and name.startswith("card:"):
+                number = int(name.split(":", 1)[1])
+                values = self.assignments[self.player_ids[self.player_index]]
+                if number in values:
+                    values.remove(number)
+                elif len(values) < 3:
+                    # Skill 13 has three physical cards; all other numbers
+                    # have one.  Reject duplicates across owners locally.
+                    if number != 13 and any(number in owned for owned in self.assignments.values()):
+                        return True
+                    if number == 13 and sum(13 in owned for owned in self.assignments.values()) >= 3:
+                        return True
+                    values.append(number)
+                return True
+            if name == "clear":
+                self.assignments[self.player_ids[self.player_index]].clear()
+                return True
+            if name == "done":
+                self.context["practice_selection"] = {"custom_assignments": self.assignments}
+                self.manager.pop()
+                return True
         return super().handle_event(event)
 
 
@@ -591,11 +770,16 @@ class NetworkTableScene(BaseScene):
         if session is None: return
         for message in session.poll():
             if message.get("message_type") == "EVENT": self.table.handle_server_event(message.get("payload") or {})
+            elif message.get("message_type") == "ACTION_RESULT": self.table.handle_action_result(message.get("payload") or {})
+        if session.last_error and self.table.pending:
+            self.table.pending = False
+            self.table.clear_selection()
         if session.latest_view is not None:
             self.context["last_view"] = session.latest_view
             key = (session.latest_view.get("state_revision"), session.latest_view.get("action_window"))
             if key != self.rendered_key: self.table.set_view(session.latest_view); self.rendered_key = key
         self.table.set_action_status(session.status)
+        resume_deferred_gui_intent(session, self.controller, self.table)
         if session.last_error and not session.connected and not session.finished:
             self.context["error_message"] = f"與房主或其他玩家的連線已中斷：{session.last_error}"
             self.manager.switch(DisconnectScene)
@@ -607,8 +791,16 @@ class NetworkTableScene(BaseScene):
         self.table.draw(surface)
         if self.menu_open:
             overlay = self.pygame.Surface(surface.get_size(), self.pygame.SRCALPHA); overlay.fill((0, 0, 0, 150)); surface.blit(overlay, (0, 0))
-            draw_panel(surface, self.pygame, self.pygame.Rect(385, 130, 510, 430), self.theme, title="遊戲選單", accent=self.theme.gold)
-            self.buttons = {}; self.button(surface, "rules", (500, 220, 280, 45), "遊戲規則"); self.button(surface, "skills", (500, 285, 280, 45), "功能牌圖鑑"); self.button(surface, "settings", (500, 350, 280, 45), "遊戲設定"); self.button(surface, "resume", (500, 415, 280, 45), "返回遊戲"); self.button(surface, "leave", (500, 480, 280, 45), "離開遊戲")
+            draw_panel(surface, self.pygame, self.pygame.Rect(385, 105, 510, 530), self.theme, title="遊戲選單", accent=self.theme.gold)
+            self.buttons = {}
+            self.button(surface, "rules", (500, 180, 280, 42), "遊戲規則")
+            self.button(surface, "skills", (500, 232, 280, 42), "功能牌圖鑑")
+            self.button(surface, "settings", (500, 284, 280, 42), "遊戲設定")
+            if self.context["session"].info and self.context["session"].info.mode == "practice":
+                self.button(surface, "restart", (500, 336, 280, 42), "重新開始目前情境")
+                self.button(surface, "practice_select", (500, 388, 280, 42), "重新選擇測試情境")
+            self.button(surface, "resume", (500, 440, 280, 42), "返回遊戲")
+            self.button(surface, "leave", (500, 492, 280, 42), "離開遊戲")
 
     def handle_event(self, event):
         if event.type == self.pygame.KEYDOWN and event.key == self.pygame.K_ESCAPE:
@@ -619,6 +811,16 @@ class NetworkTableScene(BaseScene):
             elif name == "rules": self.manager.push(RulesScene)
             elif name == "skills": self.manager.push(SkillGalleryScene)
             elif name == "settings": self.manager.push(SettingsScene)
+            elif name == "restart":
+                try:
+                    self.context["session"].restart_practice()
+                    self.manager.switch(LobbyScene)
+                except (RuntimeError, OSError, ConnectionError) as error:
+                    self.context["error_message"] = f"無法重新開始情境：{error}"
+                    self.manager.switch(DisconnectScene)
+            elif name == "practice_select":
+                self.context["session"].close()
+                self.manager.switch(PracticeSetupScene)
             elif name == "leave": self.context["session"].close(); self.manager.switch(MainMenuScene)
             return True
         if self.menu_open: return False
@@ -628,6 +830,9 @@ class NetworkTableScene(BaseScene):
             elif event.button == 1:
                 intent = self.table.handle_mouse(point, pressed=True)
                 if intent is not None:
+                    if intent.get("type") == "LOCAL_PANEL" and intent.get("panel") == "game_menu":
+                        self.menu_open = True
+                        return True
                     submit_gui_intent(self.context["session"].network, self.controller, self.table, intent)
             return True
         return False

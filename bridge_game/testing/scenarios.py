@@ -185,6 +185,137 @@ def configure_scenario(engine, scenario_name):
         )
 
 
+def configure_custom_scenario(engine, assignments):
+    """Configure a trusted GUI practice offer from explicit skill ownership.
+
+    ``assignments`` is a mapping of fixed Player IDs (P1..P4) to skill
+    numbers.  It only changes the first-round offer window and therefore uses
+    the same SkillPool conservation path as the named scenarios.  It is
+    intentionally callable only through a locally-created ``GameServer``.
+    """
+    if not engine.skills_enabled or engine.phase.value != "skill_selection":
+        raise ValueError("Custom scenario setup requires skill selection")
+    if not isinstance(assignments, dict):
+        raise TypeError("assignments must be a mapping")
+    player_ids = {player.player_id for player in engine.players}
+    normalized = {}
+    for player_id, numbers in assignments.items():
+        if player_id not in player_ids:
+            raise ValueError(f"Unknown custom scenario player: {player_id}")
+        values = tuple(int(number) for number in (numbers or ()))
+        if len(values) > 3:
+            raise ValueError("Each custom practice player may receive at most three cards")
+        normalized[player_id] = values
+
+    pool = engine.skill_engine.pool
+    window = engine.skill_engine.windows.active_secret_window
+    for instance_id in tuple(pool.ids_at(SkillLocation.OFFER)):
+        pool._move(instance_id, SkillLocation.POOL)
+
+    desired_by_owner = {}
+    selected_instance_ids = set()
+    for owner_id, numbers in normalized.items():
+        desired_by_owner[owner_id] = []
+        for number in numbers:
+            candidates = [
+                item for item in pool.all_instances
+                if item.skill_number == number
+                and item.location in {SkillLocation.POOL, SkillLocation.REWARD}
+                and item.instance_id not in selected_instance_ids
+            ]
+            if not candidates:
+                raise ValueError(f"No available physical skill card for #{number:02d}")
+            instance = candidates[0]
+            if instance.location == SkillLocation.REWARD:
+                replacement = next(
+                    item for item in pool.all_instances
+                    if item.location == SkillLocation.POOL
+                    and item.instance_id not in {
+                        selected for values in desired_by_owner.values() for selected in values
+                    }
+                )
+                pool._move(replacement.instance_id, SkillLocation.REWARD, reward_round=instance.reward_round)
+                engine.skill_engine.reward_instance_id = replacement.instance_id
+                pool._move(instance.instance_id, SkillLocation.POOL)
+            desired_by_owner[owner_id].append(instance.instance_id)
+            selected_instance_ids.add(instance.instance_id)
+
+    desired_ids = {item for values in desired_by_owner.values() for item in values}
+    available = [
+        item.instance_id for item in pool.all_instances
+        if item.location == SkillLocation.POOL and item.instance_id not in desired_ids
+    ]
+    new_choices = {}
+    for owner_id in window.participant_ids:
+        choices = list(desired_by_owner.get(owner_id, ()))
+        while len(choices) < 3:
+            if not available:
+                raise ValueError("Not enough physical skill cards for custom offers")
+            choices.append(available.pop(0))
+        new_choices[owner_id] = tuple(choices)
+        for instance_id in choices:
+            pool._move(instance_id, SkillLocation.OFFER, offer_player_id=owner_id)
+    window.allowed_choices = new_choices
+    pool.assert_conservation()
+
+
+class AssignedScenarioBotPolicy(BotPolicy):
+    """Choose assigned cards when offered, then use the normal view policy."""
+
+    def __init__(self, desired_numbers=(), seed=None):
+        super().__init__(seed=seed)
+        self.desired_numbers = tuple(int(number) for number in desired_numbers)
+
+    def choose_action(self, view):
+        if view.get("current_phase") == "skill_selection":
+            candidates = view.get("skill_candidates", ())
+            for candidate in candidates:
+                if candidate.get("skill_number") in self.desired_numbers:
+                    return self._request(
+                        "SELECT_SKILL",
+                        {
+                            "window_id": view.get("action_window"),
+                            "instance_id": candidate.get("instance_id"),
+                        },
+                        view,
+                        include_state_revision=True,
+                    )
+        return super().choose_action(view)
+
+
+def run_external_assigned_bots(assignments, host="127.0.0.1", port=8765, seed=42, timeout=None, action_delay=0.0):
+    """Attach three ordinary TCP bots for a trusted custom practice setup."""
+    if not isinstance(assignments, dict):
+        raise TypeError("assignments must be a mapping")
+    bots = []
+    for index, player_id in enumerate(("P2", "P3", "P4"), 2):
+        bots.append(
+            BotClient(
+                host=host,
+                port=port,
+                name=f"Practice-Bot-{index - 1}",
+                policy=AssignedScenarioBotPolicy(assignments.get(player_id, ()), seed=seed * 100 + index),
+                action_delay=max(0.0, float(action_delay)),
+            )
+        )
+    threads = [threading.Thread(target=bot.run, kwargs={"timeout": timeout}, daemon=True) for bot in bots]
+    try:
+        for bot, thread in zip(bots, threads):
+            thread.start()
+            while bot.result.player_id is None:
+                if bot.result.error:
+                    raise RuntimeError(bot.result.error)
+                threading.Event().wait(0.01)
+        for thread in threads:
+            thread.join(None if timeout is None else timeout + 2)
+        return [bot.result for bot in bots]
+    finally:
+        for bot in bots:
+            bot.stop()
+        for thread in threads:
+            thread.join(1)
+
+
 def _configure_parity_hands(engine, scenario_name):
     """Trusted post-selection setup for deterministic parity TCP scenarios."""
     suit_hands = {
@@ -806,7 +937,7 @@ def run_scenario(scenario_name, host="127.0.0.1", port=0, seed=42, timeout=60.0)
         server.stop()
 
 
-def run_external_scenario_bots(scenario_name, host="127.0.0.1", port=8765, seed=42, timeout=None):
+def run_external_scenario_bots(scenario_name, host="127.0.0.1", port=8765, seed=42, timeout=None, action_delay=0.0):
     """Attach three scenario-aware bots after a human has taken P1."""
     if scenario_name not in SCENARIOS:
         raise ValueError(f"Unknown Phase 6A scenario: {scenario_name}")
@@ -816,6 +947,7 @@ def run_external_scenario_bots(scenario_name, host="127.0.0.1", port=8765, seed=
             port=port,
             name=f"Scenario-Bot-{player_id}",
             policy=_policy_for(player_id, scenario_name, seed * 100 + index),
+            action_delay=max(0.0, float(action_delay)),
         )
         for index, player_id in enumerate(("P2", "P3", "P4"), 2)
     ]

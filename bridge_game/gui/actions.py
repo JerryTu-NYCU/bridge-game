@@ -30,8 +30,12 @@ class GuiActionController:
         if kind == "SELECT_SKILL":
             clicked = intent.get("instance_id")
             return self._skill_click(view, {"instance_id": clicked} if clicked else intent.get("index"))
+        if kind == "CONFIRM_SKILL_SELECTION":
+            return self._confirm_skill_selection(view, intent.get("instance_id"))
         if kind == "SELECT_SKILL_CARD":
             # Parameter selection is local until the confirmation button.
+            return None
+        if kind == "OPEN_SKILL_PARAMETERS":
             return None
         if kind == "CONFIRM_CARD":
             return self._card_action(view, intent.get("index"))
@@ -79,7 +83,7 @@ class GuiActionController:
                 raise GuiInputError("秘密交換尚未完成，請依提示選牌")
             return self._exchange(parts, view)
 
-        if phase == "bidding":
+        if phase in {"bidding", "before_bid"}:
             if lowered in {"pass", "p"}:
                 return self._request(ActionType.PASS, {}, view)
             if len(parts) != 2:
@@ -142,6 +146,23 @@ class GuiActionController:
                 raise GuiInputError("功能牌目前不可在此窗口使用")
             return self._use_skill_card(view, selected, {})
         return self._use_skill(view, index, {})
+
+    def _confirm_skill_selection(self, view, instance_id):
+        candidates = view.get("skill_candidates", ())
+        selected = next(
+            (item for item in candidates if item.get("instance_id") == instance_id),
+            None,
+        )
+        if selected is None:
+            raise GuiInputError("候選功能牌目前不可選擇")
+        return self._request(
+            ActionType.SELECT_SKILL,
+            {
+                "window_id": view.get("action_window"),
+                "instance_id": selected.get("instance_id"),
+            },
+            view,
+        )
 
     def _use_skill(self, view, index, parameters):
         cards = self._allowed_skill_cards(view)
@@ -259,12 +280,16 @@ def submit_gui_intent(network_session, controller, scene, intent):
         return None
     if kind in {
         "SELECT_CARD", "SELECT_SKILL_CARD", "SELECT_TARGET",
-        "SELECT_EXCHANGE_CARD", "CANCEL_SELECTION", "LOCAL_PANEL",
+        "OPEN_SKILL_PARAMETERS", "SELECT_EXCHANGE_CARD", "CANCEL_SELECTION",
+        "LOCAL_PANEL", "LOCAL_STATUS",
     }:
         if kind == "CANCEL_SELECTION":
-            scene.modal = None
-            scene.selected_target = None
-            scene.selected_parameters = {}
+            if hasattr(scene, "clear_selection"):
+                scene.clear_selection()
+            else:
+                scene.modal = None
+                scene.selected_target = None
+                scene.selected_parameters = {}
         return None
     view = network_session.latest_view
     if not view:
@@ -272,17 +297,148 @@ def submit_gui_intent(network_session, controller, scene, intent):
         scene.set_action_status(network_session.status)
         return None
     try:
+        if _needs_normal_action_skill_skip(view, intent):
+            # The first click remains local and the second click arrives here
+            # as the confirmed normal intent.  Only now do we send the
+            # separately-authorized SKIP_SKILL request.  The normal action is
+            # resumed from the next PlayerView by ``resume_deferred...``;
+            # requests are never sent speculatively back-to-back.
+            if getattr(scene, "deferred_intent", None) or getattr(scene, "pending", False):
+                return None
+            if hasattr(scene, "defer_normal_intent"):
+                scene.defer_normal_intent(intent, view)
+            action = controller.from_intent({"type": "SKIP_SKILL"}, view)
+            network_session.send_action(action)
+            if hasattr(scene, "mark_action_pending"):
+                scene.mark_action_pending(action.action_type, action.expected_action_window)
+            else:
+                scene.pending = True
+            scene.command_text = ""
+            scene.set_action_status("已確認正常操作，正在跳過技能窗口…")
+            return action
         action = controller.from_intent(intent, view)
         if action is not None:
             network_session.send_action(action)
-            scene.pending = True
+            if hasattr(scene, "mark_action_pending"):
+                scene.mark_action_pending(action.action_type, action.expected_action_window)
+            else:
+                scene.pending = True
             scene.command_text = ""
             scene.set_action_status(network_session.status)
         return action
     except (GuiInputError, ConnectionError, OSError, ValueError) as error:
+        if getattr(scene, "deferred_intent", None):
+            _cancel_deferred(scene, f"操作錯誤：{error}")
         network_session.status = f"操作錯誤：{error}"
         scene.set_action_status(network_session.status)
         return None
+
+
+def resume_deferred_gui_intent(network_session, controller, scene):
+    """Resume one confirmed bid/play intent after an accepted skill skip.
+
+    The authoritative PlayerView is the only trigger.  This deliberately does
+    not predict the next revision or action window: effects such as 02/03/21
+    may change the legal card set while the server closes BEFORE_PLAY.
+    """
+    intent = getattr(scene, "deferred_intent", None)
+    if not intent or getattr(scene, "pending", False):
+        return None
+    if not getattr(scene, "deferred_skip_acknowledged", False):
+        return None
+    view = network_session.latest_view
+    if not view:
+        return None
+    if hasattr(scene, "deferred_view_has_advanced") and not scene.deferred_view_has_advanced(view):
+        return None
+    skill_window = view.get("skill_window") or {}
+    if skill_window.get("phase") in {"BEFORE_PLAY", "BEFORE_BID"} and "SKIP_SKILL" in view.get("skill_actions", ()):
+        return None
+
+    # Revalidate the selected ordinary card against the new authorized view.
+    # A changed delayed effect must cancel the original intent, never choose a
+    # different card on the player's behalf.
+    action_intent = dict(intent)
+    if intent.get("type") == "CONFIRM_CARD":
+        cards = view.get("own_hand") or ()
+        index = _find_deferred_card_index(intent, cards)
+        if index is None:
+            _cancel_deferred(scene, "原本選取的手牌已不在目前手牌中，請重新選擇。")
+            return None
+        if not _view_card_is_legal(view, cards[index]):
+            _cancel_deferred(scene, "技能窗口結束後，此牌已不再合法；請重新選擇合法手牌。")
+            return None
+        action_intent["index"] = index
+    try:
+        action = controller.from_intent(action_intent, view)
+        if action is None:
+            _cancel_deferred(scene, "正常操作已失效，請重新操作。")
+            return None
+        if hasattr(scene, "clear_deferred_intent"):
+            scene.clear_deferred_intent()
+        network_session.send_action(action)
+        if hasattr(scene, "mark_action_pending"):
+            scene.mark_action_pending(action.action_type, action.expected_action_window)
+        else:
+            scene.pending = True
+        scene.set_action_status("正常操作已送出，等待伺服器確認")
+        return action
+    except (GuiInputError, ConnectionError, OSError, ValueError) as error:
+        _cancel_deferred(scene, f"操作錯誤：{error}")
+        return None
+
+
+def _needs_normal_action_skill_skip(view, intent):
+    if not intent or intent.get("type") not in {"CONFIRM_CARD", "CONFIRM_BID", "PASS"}:
+        return False
+    skill_window = (view or {}).get("skill_window") or {}
+    return (
+        skill_window.get("phase") in {"BEFORE_PLAY", "BEFORE_BID"}
+        and "SKIP_SKILL" in (view or {}).get("skill_actions", ())
+    )
+
+
+def _view_card_is_legal(view, card):
+    if not isinstance(card, dict):
+        return False
+    token = card.get("token")
+    legal = view.get("legal_cards") or ()
+    if token is not None:
+        return any(item.get("token") == token for item in legal if isinstance(item, dict))
+    return any(
+        item.get("suit") == card.get("suit") and item.get("rank") == card.get("rank")
+        for item in legal
+        if isinstance(item, dict)
+    )
+
+
+def _find_deferred_card_index(intent, cards):
+    """Find the originally selected physical card in the latest own View."""
+    identity = intent.get("_card_identity")
+    if identity is None:
+        index = intent.get("index")
+        return index if isinstance(index, int) and 0 <= index < len(cards) else None
+    if identity[0] == "token":
+        return next(
+            (index for index, card in enumerate(cards)
+             if isinstance(card, dict) and card.get("token") == identity[1]),
+            None,
+        )
+    return next(
+        (index for index, card in enumerate(cards)
+         if isinstance(card, dict)
+         and card.get("suit") == identity[1]
+         and card.get("rank") == identity[2]),
+        None,
+    )
+
+
+def _cancel_deferred(scene, message):
+    if hasattr(scene, "clear_deferred_intent"):
+        scene.clear_deferred_intent()
+    if hasattr(scene, "clear_selection"):
+        scene.clear_selection()
+    scene.set_action_status(message)
 
 
 def _one_based_index(value, length):

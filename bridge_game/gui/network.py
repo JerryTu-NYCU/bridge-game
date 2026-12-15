@@ -39,6 +39,7 @@ class GuiNetworkSession:
             "players": [],
         }
         self.last_message_type = None
+        self._latest_view_revision = None
         self._messages = queue.Queue()
         self._receiver = None
         self._stop = threading.Event()
@@ -53,6 +54,12 @@ class GuiNetworkSession:
 
     def connect(self, timeout=5):
         self.client.connect(timeout=timeout)
+        self.latest_view = None
+        self.player_id = None
+        self.joined = False
+        self.finished = False
+        self.last_error = None
+        self._latest_view_revision = None
         self.connected = True
         self.finished = False
         self._stop.clear()
@@ -129,7 +136,15 @@ class GuiNetworkSession:
         elif message_type == MessageType.GAME_STARTED:
             self.status = "遊戲開始"
         elif message_type == MessageType.PLAYER_VIEW:
+            if self._is_stale_view(payload):
+                # A proxy, scheduler, or delayed local queue may deliver an
+                # older authorized view after a newer one.  It is safe to
+                # ignore only the stale render source; events and server
+                # validation remain untouched.
+                return
             self.latest_view = payload
+            revision = payload.get("state_revision")
+            self._latest_view_revision = revision if isinstance(revision, int) else None
             if self.last_error:
                 self.status = f"操作失敗：{self.last_error}（可重新操作）"
             else:
@@ -138,6 +153,9 @@ class GuiNetworkSession:
                 self.finished = True
                 self.status = "遊戲結束"
         elif message_type == MessageType.ACTION_RESULT:
+            result_revision = payload.get("state_revision")
+            if self._is_stale_result(result_revision):
+                return
             if payload.get("accepted"):
                 self.last_error = None
                 self.status = "操作已送出，等待伺服器更新"
@@ -157,6 +175,29 @@ class GuiNetworkSession:
                     "joined_count": 0, "capacity": 4, "started": False, "players": [],
                     "error_code": payload.get("error_code"),
                 }
+
+    def _is_stale_view(self, payload):
+        """Return whether a view cannot be newer than the rendered view.
+
+        State revisions are the server-authoritative ordering key.  A view
+        without a revision is retained for compatibility with lightweight
+        preview/fake clients and is never compared lexically by action-window
+        names.
+        """
+        revision = payload.get("state_revision")
+        return (
+            isinstance(revision, int)
+            and self._latest_view_revision is not None
+            and revision < self._latest_view_revision
+        )
+
+    def _is_stale_result(self, result_revision):
+        """Avoid letting an old acknowledgement overwrite a newer view."""
+        return (
+            isinstance(result_revision, int)
+            and self._latest_view_revision is not None
+            and result_revision < self._latest_view_revision
+        )
 
 
 def _is_own_window(view):

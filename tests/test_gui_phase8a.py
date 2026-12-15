@@ -196,11 +196,16 @@ def test_mouse_coordinates_select_only_a_hand_card():
         scene, _, _ = create_scene(pygame, "normal", LOGICAL_SIZE)
         surface = pygame.Surface(LOGICAL_SIZE)
         scene.draw(surface)
-        assert scene.update_hover((52, 510)) == 0
-        assert scene.handle_mouse((52, 510), pressed=True) == {
+        actual_card_point = scene._hand_rects[0].center
+        assert scene.update_hover(actual_card_point) == 0
+        assert scene.handle_mouse(actual_card_point, pressed=True) == {
             "type": "SELECT_CARD",
             "index": 0,
         }
+        # The former Phase 8A strip is now felt background, not an invisible
+        # compatibility hit target.
+        assert scene.update_hover((52, 510)) is None
+        assert scene.handle_mouse((52, 510), pressed=True) is None
         assert scene.handle_mouse((10, 10), pressed=True) is None
     finally:
         pygame.quit()

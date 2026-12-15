@@ -9,7 +9,7 @@ features are separate phases and must not be implemented prematurely.
 
 ## Current Development Phase
 
-Phase 0, Phase 1A, Phase 1B, Phase 1C, Phase 2, Phase 3, Phase 4A, Phase 4B, Phase 4C, Phase 5, Phase 5.1, Phase 5.2, Phase 5.3, Phase 6A, Phase 6B, Phase 7A-1, Phase 7A-2, Phase 7B-1, Phase 7B-2, Phase 7C, Phase 7D, Phase 8A, Phase 8A.1, Phase 8B, Phase 8C, Phase 8C.1, Phase 8D, Phase 8E, Phase 8F.1, Phase 8F.1.1, and Phase 8F.1.2 are implemented. Phase 8F.2, 8F.3, and later phases have not started:
+Phase 0, Phase 1A, Phase 1B, Phase 1C, Phase 2, Phase 3, Phase 4A, Phase 4B, Phase 4C, Phase 5, Phase 5.1, Phase 5.2, Phase 5.3, Phase 6A, Phase 6B, Phase 7A-1, Phase 7A-2, Phase 7B-1, Phase 7B-2, Phase 7C, Phase 7D, Phase 8A, Phase 8A.1, Phase 8B, Phase 8C, Phase 8C.1, Phase 8D, Phase 8E, Phase 8F.1, Phase 8F.1.1, Phase 8F.1.2, Phase 8F.1.3, Phase 8F.1.4, Phase 8F.1.5, Phase 8F.1.6, Phase 8F.1.7, Phase 8F.1.8, Phase 8F.1.9, Phase 8F.1.10, Phase 8F.1.11, Phase 8F.1.12, and Phase 8G.1 are implemented. Phase 8F.2, 8F.3, and later phases have not started:
 
 - Phase 0: repository baseline, requirements/runtime check, and documentation.
 - Phase 1A: deal reset, 52-card integrity checks, injectable randomness, and
@@ -56,7 +56,7 @@ Phase 0, Phase 1A, Phase 1B, Phase 1C, Phase 2, Phase 3, Phase 4A, Phase 4B, Pha
   Action API, ActivationWindow, SecretChoiceWindow, EffectResolver,
   PlayerView, SkillPool, and Network Terminal. Added trusted local TCP
   scenarios.
-- Phase 6B: implemented skills 17 DISC, 20 敗者食塵, and 16 上書大人可真機靈.
+- Phase 6B: implemented skills 17 DISC, 20 敗者食塵, and 16 尚書大人可真機靈.
   DISC uses the common EffectResolver cancellation hook; 20 uses the existing
   REPLAY_CARD ActionType; 16 uses the trusted atomic seat/team swap API.
   Added privacy, replay, dynamic-seat, final-round, and TCP scenario coverage.
@@ -77,7 +77,7 @@ Phase 0, Phase 1A, Phase 1B, Phase 1C, Phase 2, Phase 3, Phase 4A, Phase 4B, Pha
   resolution, four-source Decimal score multipliers, server-side Flash opaque
   card-position tokens, token-aware PLAY/REPLAY/05 actions, and TCP privacy
   scenario coverage.
-- Phase 7C: implemented skills 12 誅伏賜死, 22 傑傑傑, and 25 乾坤大挪移.
+- Phase 7C: implemented skills 12 誅伏賜死, 22 黃金體驗鎮魂曲, and 25 乾坤大挪移.
   Added the shared per-trick winner-eligibility set, final-card prediction
   resolution after REPLAY_CARD, special duel comparison, activation-sequence
   seat-only swaps, POST_ROUND seat handling, PlayerView eligibility state,
@@ -135,6 +135,53 @@ Phase 0, Phase 1A, Phase 1B, Phase 1C, Phase 2, Phase 3, Phase 4A, Phase 4B, Pha
   shared RNG, preserves explicit-seed reproducibility, gives unseeded GUI
   practice a generated game seed, and adds four-round, all-pass-redeal,
   formal-menu, TCP, PlayerView, and GUI hand-consistency coverage.
+- Phase 8F.1.3–8F.1.4: unifies the seven confirmed player-visible skill names
+  through the Skill Registry and documents their homage direction without
+  importing protected media. Adds a shared GUI card-selection controller so
+  candidate skills, held no-parameter skills, and ordinary cards use
+  select-then-confirm clicks; parameter skills, ROOM multi-select, Flash
+  opaque tokens, replay, and bidding keep their dedicated controls.
+- Phase 8F.1.5–8F.1.8: expands the logical felt to a full-screen table,
+  centralizes table/pile/floating-panel geometry, adds authorized won-trick
+  piles and non-blocking collection animation, and renders skill 07/08 history
+  permissions as per-client face-up piles. It preserves the shared selection
+  controller, PlayerView privacy boundary, server winner authority, and
+  normal/fast/off animation modes. No gameplay rule or TCP action was added.
+- Phase 8F.1.9: removes the four permanent in-table information/operation
+  blocks in favor of one full-felt tabletop with anchored player labels,
+  direct ordinary/skill cards, contextual controls, and compact public
+  notices. It adds a reviewable 25-skill visual-feedback timing table,
+  longer deduplicated announcements, and PlayerView-authorized persistent
+  status badges. No gameplay rule, TCP action, or formal art/audio system was
+  added.
+- Phase 8F.1.10: removes obsolete hit-test compatibility, coordinates normal
+  card/bid actions through the authoritative skill-window skip, and persists
+  private skill 11 query feedback without adding a central operation panel.
+- Phase 8F.1.11: expands the formal GUI single-player practice flow with
+  data-driven selection of all 25 existing trusted skill scenarios, a
+  conservation-checked custom initial offer editor, fixed/random practice
+  seeds, scenario-aware Bot attachment, and restart/selection cleanup. It
+  reuses the existing TCP Server, GameEngine, PlayerView, Action API and
+  Scenario Registry; it does not add gameplay rules or media playback.
+- Phase 8F.1.10/8F.1.11: remove obsolete hit-test compatibility, coordinate
+  ordinary actions through an authoritative SKIP_SKILL then next-PlayerView
+  coordinator, persist skill 11 private query results, and provide the formal
+  trusted 25-scenario/custom-practice selector. PRE_BIDDING, POST_BIDDING,
+  skill selection, ROOM, and replay remain explicit exceptions; no gameplay
+  rule or TCP protocol redesign was added.
+- Phase 8F.1.12: removes the general-flow central operation backdrop, moves
+  concise prompts and compact controls to a lower-right tabletop anchor, and
+  separates top-left game information from top-right public notices. Normal
+  play, waiting, bidding, pending, exchange, replay and parameter states no
+  longer cover the central trick. Special skill-selection and settlement
+  screens remain temporary exceptions. No game rule, TCP protocol, or formal
+  art/media system was changed.
+- Phase 8G.1: documents private-LAN/Tailscale/WSL feasibility without choosing
+  a deployment solution, rejects trusted practice initialization fields at the
+  remote JOIN boundary, and ignores stale delayed GUI PlayerViews by server
+  State Revision. Added real-TCP delayed-delivery and remote-initialization
+  regression coverage; no game rule, skill effect, public exposure, firewall,
+  WSL, or router configuration was changed.
 
 Current boundaries:
 
@@ -145,12 +192,14 @@ Current boundaries:
   prototype and has not been tested across separate computers.
 - Pygame is used for the offline preview, the Phase 8B/8C network GUI adapter,
   the Phase 8D presentation-only animation layer, and the Phase 8E application
-  shell;
+  shell and the Phase 8F.1.5–8F.1.10 full-felt/pile/feedback presentation;
   it still never owns authoritative game state or game rules.
 - No LAN discovery, authentication, reconnect protocol, game-state persistence,
   spectator mode, or Phase 8F.2/8F.3 polish is implemented. Phase 8E only
-  persists local presentation settings; Phase 8F.1 only adds optional art
-  loading and presentation fallbacks. No system firewall, WSL, router, or network
+  persists local presentation settings; Phase 8F.1.5–8F.1.9 still use
+  temporary vector/table art and do not add formal art/audio systems. Phase 8F.1
+  only adds optional art loading and presentation fallbacks. No system firewall,
+  WSL, router, or network
   configuration is changed by the project.
 - Bots are development/test tools only; they are not formal AI opponents and
   never take over a disconnected player.
@@ -172,6 +221,10 @@ Current boundaries:
 - Optional `--debug` diagnostics may report the first observed connection
   close, reason, player/session, and non-secret game context. Diagnostics must
   never include another player's private hand or skill cards.
+- GUI card selection is presentation state only. The shared controller binds
+  a selection to the authorized Player ID, Action Window, State Revision, and
+  skill instance or opaque card token; only `submit_gui_intent()` creates and
+  sends ActionRequests.
 
 ## Architecture Principle
 
@@ -267,8 +320,26 @@ API and per-player View; cross-computer LAN validation remains deferred.
     and end-to-end TCP event-queue regression (implemented).
 31. Phase 8F.1.2: round-deal RNG fix, unseeded practice seed handling, and
     four-round/formal-entry hand consistency regression (implemented).
-32. Phase 8F.2/8F.3: later visual polish and final-art/audio work (not started).
-33. Phase 9: packaging, cross-computer LAN playtest, balancing, and polish.
+32. Phase 8F.1.3–8F.1.4: player-visible skill-name alignment and shared
+    select-then-confirm GUI selection controller (implemented).
+33. Phase 8F.1.5–8F.1.8: full-table layout, won-trick piles, authorized pile
+    reveal, collection animation, and GUI/TCP regression audit (implemented).
+34. Phase 8F.1.9: single-felt tabletop, contextual operation controls,
+    public notices, persistent skill statuses, and visual-feedback regression
+    audit (implemented).
+35. Phase 8F.1.10: remove obsolete hit-test compatibility, coordinate normal
+    action auto-skip, and persist private skill 11 query feedback (implemented).
+36. Phase 8F.1.11: formal-menu skill scenario selector, custom practice
+    assignment, trusted scenario Bot flow, fixed/random seed controls, and
+    practice restart cleanup (implemented; not committed).
+37. Phase 8F.1.12: no-central-panel tabletop prompts, lower-right controls,
+    top-left game information, top-right public notices, and GUI layout
+    regression coverage (implemented; not committed).
+38. Phase 8G.1: cross-network feasibility, Tailscale/WSL analysis, trusted
+    initialization boundary, and delayed TCP/GUI regression coverage
+    (implemented; not committed).
+39. Phase 8F.2/8F.3: later visual polish and final-art/audio work (not started).
+40. Phase 9: packaging, cross-computer LAN playtest, balancing, and polish.
 
 Do not implement later phases prematurely. V4.1 rules marked as pending
 confirmation must remain pending; do not silently turn recommendations into

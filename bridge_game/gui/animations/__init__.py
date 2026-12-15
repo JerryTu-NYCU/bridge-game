@@ -1,7 +1,7 @@
 """Non-blocking, presentation-only animations for the Pygame client."""
 
 from .animation import Animation, Parallel, Sequence, Tween
-from .card_motion import CardMotion
+from .card_motion import CardMotion, TrickCollectionMotion
 from .effects import NotificationAnimation, PulseAnimation
 from .manager import AnimationManager, AnimationMode, AnimationSettings
 
@@ -11,6 +11,7 @@ __all__ = [
     "AnimationMode",
     "AnimationSettings",
     "CardMotion",
+    "TrickCollectionMotion",
     "NotificationAnimation",
     "Parallel",
     "PulseAnimation",

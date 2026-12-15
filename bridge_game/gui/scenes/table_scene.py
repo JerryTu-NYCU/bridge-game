@@ -4,6 +4,8 @@ import json
 
 from bridge_game.gui.layout import (
     HAND,
+    OPERATION,
+    PRIVATE_QUERY_STATUS,
     SIDE_INFO,
     SKILLS,
     TABLE,
@@ -11,6 +13,8 @@ from bridge_game.gui.layout import (
     adaptive_hand_rects,
     player_panel_rects,
     trick_card_rects,
+    trick_pile_rects,
+    floating_panel_rect,
 )
 from bridge_game.gui.view_model import GuiViewModel, card_label
 from bridge_game.gui.widgets import draw_card, draw_panel, draw_text, draw_wrapped_text
@@ -18,8 +22,20 @@ from bridge_game.gui.widgets.panel import ellipsize
 from bridge_game.gui.widgets.button import Button
 from bridge_game.gui.widgets.skill_card import draw_skill_card, draw_skill_tooltip
 from bridge_game.gui.skill_schema import schema_for
-from bridge_game.gui.animations import AnimationManager, AnimationMode, CardMotion, NotificationAnimation, PulseAnimation
-from bridge_game.gui.skill_feedback import safe_event_text
+from bridge_game.gui.selection import (
+    CardSelectionController,
+    card_selection_key,
+    skill_selection_key,
+)
+from bridge_game.gui.animations import (
+    AnimationManager,
+    AnimationMode,
+    CardMotion,
+    NotificationAnimation,
+    PulseAnimation,
+    TrickCollectionMotion,
+)
+from bridge_game.gui.skill_feedback import SKILL_FEEDBACK_SPECS, safe_event_text
 
 
 PHASE_NAMES = {
@@ -65,23 +81,80 @@ class TableScene:
         self.history_open = False
         self.history_scroll = 0
         self.result_open = False
+        self.private_query_open = False
         self._info_buttons = {}
         self._modal_buttons = {}
         self._last_action_window = None
         self._last_state_revision = None
+        self._pending_action_type = None
+        self._pending_action_window = None
+        self._action_acknowledged = False
         self.animations = AnimationManager()
         self._seen_visual_plays = set()
+        self._seen_trick_animations = set()
+        self._active_trick_collections = set()
+        self._trick_piles = {}
+        self._pile_rects = {}
+        self.expanded_pile_player_id = None
         self._seen_event_ids = set()
+        # Short-lived announcements and long-lived status are separate. A
+        # later PlayerView must not erase a status it still authorizes.
+        self._persistent_statuses = {}
+        self.selection = CardSelectionController()
+        self._deferred_intent = None
+        self._deferred_action_window = None
+        self._deferred_state_revision = None
+        self._deferred_skip_acknowledged = False
+        self._private_query_results = []
+        self._private_query_round = None
 
     def set_view(self, view):
         previous = self.view_model.raw if self.view_model is not None else None
         self.view_model = GuiViewModel.from_player_view(view)
-        self.pending = False
         action_window = (view or {}).get("action_window")
         revision = (view or {}).get("state_revision")
+        window_changed = (
+            self._last_action_window is not None
+            and action_window != self._last_action_window
+        )
+        revision_changed = (
+            self._last_state_revision is not None
+            and revision != self._last_state_revision
+        )
+        if (
+            self.pending
+            and self._pending_action_window is not None
+            and action_window != self._pending_action_window
+        ):
+            # The authoritative view has moved past the window that accepted
+            # this request.  This also covers a View that arrived before its
+            # ACTION_RESULT was drained by the GUI loop.
+            if self._deferred_intent and self._pending_action_type == "SKIP_SKILL":
+                self._clear_visual_selection()
+            else:
+                self.clear_selection()
+        if self.pending and self._action_acknowledged and (window_changed or revision_changed):
+            # SELECT_SKILL and SUBMIT_SECRET_CHOICE are shared windows.  A
+            # different participant can advance the revision while this
+            # player's accepted choice is still waiting for completion; keep
+            # that input latched until the shared window actually closes.
+            shared_action = self._pending_action_type in {
+                "SELECT_SKILL",
+                "SUBMIT_SECRET_CHOICE",
+            }
+            if window_changed or not shared_action:
+                if self._deferred_intent and self._pending_action_type == "SKIP_SKILL":
+                    self._clear_visual_selection()
+                    self.pending = False
+                    self.selection.clear_pending()
+                else:
+                    self.clear_selection()
+        if window_changed and not self._deferred_intent:
+            self.pending = False
+            self.selection.clear_pending()
         if self._last_action_window is not None and (
             action_window != self._last_action_window
-            or (revision != self._last_state_revision and (view or {}).get("current_phase") == "player_turn")
+            or (revision_changed and (view or {}).get("current_phase") == "player_turn")
         ):
             self.selected_card = None
             self.selected_skill = None
@@ -89,12 +162,41 @@ class TableScene:
             self.selected_target = None
         self._last_action_window = action_window
         self._last_state_revision = revision
+        self.selection.refresh(
+            view,
+            {
+                "skill_candidate": tuple(
+                    skill_selection_key(card) for card in self.view_model.skill_candidates
+                ),
+                "skill_use": tuple(
+                    skill_selection_key(card) for card in self.view_model.skill_cards
+                    if card.get("instance_id") in ((view or {}).get("skill_window") or {}).get("allowed_skill_ids", ())
+                ),
+                "ordinary_card": tuple(
+                    card_selection_key(card, index)
+                    for index, card in enumerate(self.view_model.own_cards)
+                ),
+            },
+        )
+        if self.selection.binding is None and not window_changed:
+            # A no-selection action such as Pass/Skip is released when its
+            # authoritative window advances, while a selected item remains
+            # pending until it disappears or the server rejects it.
+            self.selection.clear_pending()
+        self._sync_selection_fields()
         self._enqueue_authoritative_card_motions(previous, self.view_model.raw)
+        self._sync_trick_piles(previous, self.view_model.raw)
+        self._enqueue_authoritative_trick_collections(previous, self.view_model.raw)
+        self._sync_persistent_statuses(self.view_model.raw)
+        self._sync_private_query_results(self.view_model.raw)
         # A new action window is authoritative.  Discard parameters that no
         # longer belong to it, while retaining a multi-player secret choice
         # selection until that shared window closes.
         window = (view or {}).get("skill_window") or {}
-        if window.get("phase") != "SKILL_EXCHANGE":
+        # Keep a multi-player selection while other participants submit to
+        # the *same* shared window, but never carry selected cards into a new
+        # exchange window (including the next round).
+        if window.get("phase") != "SKILL_EXCHANGE" or window_changed:
             self.selected_cards.clear()
         if self.modal and self.modal.get("action_window") != (view or {}).get("action_window"):
             self.modal = None
@@ -131,10 +233,40 @@ class TableScene:
         if event_key in self._seen_event_ids:
             return False
         self._seen_event_ids.add(event_key)
-        text = safe_event_text(event)
+        private_query_text = self._record_private_query_event(event)
+        text = private_query_text or safe_event_text(event)
         if text:
+            event_type = event.get("event_type")
+            payload = event.get("payload") or {}
+            try:
+                skill_number = int(payload.get("skill_number"))
+            except (TypeError, ValueError):
+                skill_number = None
+            feedback = SKILL_FEEDBACK_SPECS.get(skill_number or -1, {})
+            if event_type == "SKILL_ACTIVATED":
+                duration = feedback.get("activation_seconds", 1.8)
+            elif event_type in {"SKILL_CARD_LOCATION_RESULT", "SKILL_CARD_QUERY_FAILED"}:
+                # The query result is a private, useful answer rather than a
+                # short activation flash.  Keep its announcement readable
+                # even when the next Bot immediately advances the table; the
+                # durable purple result record below remains the source of
+                # truth after this notification expires.
+                duration = max(6.0, feedback.get("notification_seconds", 3.8))
+            elif event_type and event_type.startswith("SKILL_"):
+                duration = feedback.get("notification_seconds", 3.8)
+            else:
+                duration = 2.6
+            lane = min(3, self.animations.active_in_group("notification"))
             self.animations.add(
-                NotificationAnimation(self.pygame, self.fonts.get(16, bold=True), self.theme, text),
+                NotificationAnimation(
+                    self.pygame,
+                    self.fonts.get(16, bold=True),
+                    self.theme,
+                    text,
+                    duration=duration,
+                    highlight_rect=TABLE if (event_type and event_type.startswith("SKILL_")) or event_type == "CARD_RETRACTED" else None,
+                    y=84 + lane * 40,
+                ),
                 group="notification",
             )
         event_type = event.get("event_type")
@@ -150,6 +282,124 @@ class TableScene:
         }:
             self.animations.add(PulseAnimation(self.pygame, HAND, self.theme.blue), group=f"hand:{event_type}")
         return True
+
+    @property
+    def deferred_intent(self):
+        return self._deferred_intent
+
+    @property
+    def deferred_skip_acknowledged(self):
+        return self._deferred_skip_acknowledged
+
+    def defer_normal_intent(self, intent, view):
+        deferred = dict(intent)
+        if deferred.get("type") == "CONFIRM_CARD":
+            index = deferred.get("index")
+            hand = (view or {}).get("own_hand") or ()
+            if isinstance(index, int) and 0 <= index < len(hand):
+                card = hand[index]
+                # Keep only the server-authorized identity needed to find the
+                # same selected physical card after a View refresh.  This is
+                # not a second hand ledger and never exposes another player's
+                # information.
+                deferred["_card_identity"] = (
+                    "token", card.get("token")
+                ) if card.get("token") is not None else (
+                    "face", card.get("suit"), card.get("rank")
+                )
+        self._deferred_intent = deferred
+        self._deferred_action_window = (view or {}).get("action_window")
+        self._deferred_state_revision = (view or {}).get("state_revision")
+        self._deferred_skip_acknowledged = False
+
+    def clear_deferred_intent(self):
+        self._deferred_intent = None
+        self._deferred_action_window = None
+        self._deferred_state_revision = None
+        self._deferred_skip_acknowledged = False
+
+    def deferred_view_has_advanced(self, view):
+        return (
+            view.get("action_window") != self._deferred_action_window
+            or view.get("state_revision") != self._deferred_state_revision
+        )
+
+    def _clear_visual_selection(self):
+        self.selection.clear()
+        self.selected_card = None
+        self.selected_skill = None
+        self.selected_target = None
+        self.selected_parameters = {}
+        self.modal = None
+
+    def _sync_private_query_results(self, raw):
+        raw = raw or {}
+        round_number = raw.get("round_number")
+        if self._private_query_round is not None and round_number != self._private_query_round:
+            self._private_query_results.clear()
+        self._private_query_round = round_number
+        for event in raw.get("private_skill_events") or ():
+            self._record_private_query_event(event, raw=raw)
+
+    def _record_private_query_event(self, event, raw=None):
+        event = event or {}
+        event_type = event.get("event_type")
+        if event_type not in {"SKILL_CARD_LOCATION_RESULT", "SKILL_CARD_QUERY_FAILED"}:
+            return None
+        payload = dict(event.get("payload") or {})
+        raw = raw or (self.view_model.raw if self.view_model else {})
+        record_key = (
+            event.get("event_id"),
+            event_type,
+            json.dumps(payload, sort_keys=True, default=str),
+        )
+        if not any(item["key"] == record_key for item in self._private_query_results):
+            self._private_query_results.append({
+                "key": record_key,
+                "event_type": event_type,
+                "payload": payload,
+                "round_number": raw.get("round_number"),
+                "trick_number": raw.get("trick_number"),
+            })
+            self._private_query_results = self._private_query_results[-8:]
+        return self._private_query_text(event_type, payload, raw)
+
+    def _private_query_text(self, event_type, payload, raw):
+        if event_type == "SKILL_CARD_QUERY_FAILED":
+            return f"隱者之紫・查詢失效：{payload.get('reason', '目前墩桌面')}"
+        card = card_label(payload.get("card"))
+        when = f"第 {raw.get('round_number', '?')} 輪／第 {raw.get('trick_number', '?')} 墩"
+        if payload.get("location") == "player_hand":
+            owner = _player_name(raw, payload.get("player_id"))
+            return f"隱者之紫・私人查詢：{card} 目前在 {owner} 的手牌中（{when}）"
+        if payload.get("location") == "trick_history":
+            return f"隱者之紫・私人查詢：{card} 已在本輪牌海（{when}）"
+        return f"隱者之紫・私人查詢：{card}（{when}）"
+
+    def _sync_persistent_statuses(self, raw):
+        """Project currently authorized continuous effects into small badges.
+
+        Trap names are shown only when the authorized view includes them in a
+        public effect summary or this client's private active-effect list.
+        """
+        raw = raw or {}
+        statuses = {}
+        if raw.get("flash_active"):
+            statuses["flash"] = ("Flash：白牌與亂序", self.theme.warning)
+        elif raw.get("hand_display_shuffled"):
+            statuses["shuffle"] = ("月讀：手牌維持亂序", self.theme.blue)
+        if raw.get("private_history_access") or raw.get("private_trick_history"):
+            statuses["history"] = ("牌海查看權限", self.theme.green)
+        multiplier = raw.get("personal_round_multiplier")
+        bonus = raw.get("personal_round_bonus", 0)
+        if multiplier not in (None, "1", 1, "1.0") or bonus:
+            statuses["score"] = (f"本輪倍率 ×{multiplier}  加分 +{bonus}", self.theme.gold)
+        for effect in tuple(raw.get("public_skill_effects") or ()) + tuple(raw.get("private_active_effects") or ()):
+            number = effect.get("skill_number")
+            name = effect.get("name") or (f"#{number}" if number is not None else "功能牌")
+            key = f"effect:{effect.get('effect_id', number)}"
+            statuses[key] = (f"生效中：{name}", self.theme.green)
+        self._persistent_statuses = statuses
 
     def start_animation_preview(self, name):
         """Start a visual-only preview from the current authorized snapshot."""
@@ -203,6 +453,94 @@ class TableScene:
                 group="card-motion",
             )
 
+    @staticmethod
+    def _trick_key(trick, round_number):
+        return (int(round_number or 0), int(trick.get("trick_number", 0) or 0), trick.get("winner_id"))
+
+    def _history_by_trick(self, view):
+        return {
+            int(item.get("trick_number", 0) or 0): item
+            for item in (view or {}).get("private_trick_history", ())
+            if item.get("trick_number") is not None
+        }
+
+    def _sync_trick_piles(self, previous, current):
+        """Project authorized completed-trick summaries into visual piles.
+
+        ``completed_tricks`` only contains winner/count information for an
+        ordinary viewer.  Full four-card data is joined only when the server
+        supplied ``private_trick_history`` for this client.
+        """
+        current = current or {}
+        history = self._history_by_trick(current)
+        piles = {
+            player.get("player_id"): []
+            for player in (current.get("players") or ())
+            if player.get("player_id") is not None
+        }
+        for summary in current.get("completed_tricks", ()):
+            winner = summary.get("winner_id")
+            if winner is None:
+                continue
+            detail = history.get(int(summary.get("trick_number", 0) or 0))
+            item = dict(detail or summary)
+            item["trick_number"] = summary.get("trick_number")
+            item["winner_id"] = winner
+            piles.setdefault(winner, []).append(item)
+        self._trick_piles = piles
+        if previous and previous.get("round_number") != current.get("round_number"):
+            self._seen_trick_animations.clear()
+            self._active_trick_collections.clear()
+            self.expanded_pile_player_id = None
+
+    def _enqueue_authoritative_trick_collections(self, previous, current):
+        if not previous or not current:
+            return
+        previous_keys = {
+            self._trick_key(item, previous.get("round_number"))
+            for item in previous.get("completed_tricks", ())
+        }
+        current_keys = {
+            self._trick_key(item, current.get("round_number"))
+            for item in current.get("completed_tricks", ())
+        }
+        if current.get("round_number") != previous.get("round_number"):
+            previous_keys = set()
+        details = self._history_by_trick(current)
+        pile_rects = trick_pile_rects(TABLE)
+        player_to_relative = {
+            player.get("player_id"): relative
+            for relative, player in self.view_model.relative_players.items()
+            if player
+        }
+        for summary in current.get("completed_tricks", ()):
+            key = self._trick_key(summary, current.get("round_number"))
+            if key in previous_keys or key in self._seen_trick_animations:
+                continue
+            self._seen_trick_animations.add(key)
+            relative = player_to_relative.get(summary.get("winner_id"))
+            if relative not in pile_rects:
+                continue
+            trick = details.get(int(summary.get("trick_number", 0) or 0), summary)
+            start = self.pygame.Rect(trick_card_rects(TABLE)["bottom"]).center
+            end = self.pygame.Rect(pile_rects[relative]).center
+            motion = TrickCollectionMotion(
+                    self.pygame,
+                    self.theme,
+                    trick,
+                    start,
+                    end,
+                    revealed=bool(current.get("private_history_access") or current.get("private_trick_history")),
+            )
+            self._active_trick_collections.add(key)
+            motion.on_complete = lambda completed_key=key: self._active_trick_collections.discard(completed_key)
+            self.animations.add(
+                motion,
+                group=f"trick-collection:{key[0]}:{key[1]}",
+            )
+            if motion.cancelled or motion.finished:
+                self._active_trick_collections.discard(key)
+
     def update_hover(self, logical_point):
         """Update hover state from logical-canvas coordinates.
 
@@ -233,6 +571,63 @@ class TableScene:
             return rect.move(0, -10)
         return rect
 
+    def _sync_selection_fields(self):
+        """Keep legacy drawing fields as a projection of shared selection."""
+        binding = self.selection.binding
+        self.selected_card = None
+        self.selected_skill = None
+        if binding is None:
+            return
+        if binding.scope == "ordinary_card":
+            self.selected_card = binding.index
+        elif binding.scope in {"skill_candidate", "skill_use"}:
+            self.selected_skill = binding.index
+
+    def clear_selection(self):
+        self._clear_visual_selection()
+        self.clear_deferred_intent()
+        self.pending = False
+        self._pending_action_type = None
+        self._pending_action_window = None
+        self._action_acknowledged = False
+
+    def mark_action_pending(self, action_type=None, action_window=None):
+        self.pending = True
+        self._pending_action_type = action_type
+        self._pending_action_window = action_window
+        self._action_acknowledged = False
+        self.selection.mark_pending()
+
+    def handle_action_result(self, payload):
+        """Latch an action acknowledgement until its next authoritative View.
+
+        The action result is deliberately not treated as game state.  It only
+        tells the local two-click controller whether it may release its input
+        latch.  Shared selection windows keep the latch while other players
+        submit against the same window; a normal action may release it when
+        the next View advances the revision or window.
+        """
+        payload = payload or {}
+        if payload.get("accepted"):
+            if self._deferred_intent and self._pending_action_type == "SKIP_SKILL":
+                self._deferred_skip_acknowledged = True
+                self._action_acknowledged = True
+                if self.view_model is not None and self.deferred_view_has_advanced(self.view_model.raw):
+                    self.pending = False
+                    self.selection.clear_pending()
+                return
+            if (
+                self.view_model is not None
+                and self._pending_action_window is not None
+                and self.view_model.raw.get("action_window") != self._pending_action_window
+            ):
+                self.clear_selection()
+                return
+            self._action_acknowledged = True
+            return
+        self.clear_selection()
+        self.action_status = payload.get("error_message") or payload.get("message") or "操作被拒絕，可重新操作。"
+
     def _skill_index_at(self, logical_point):
         return next(
             (index for index, rect in reversed(tuple(zip(self._skill_indexes, self._skill_rects)))
@@ -252,15 +647,23 @@ class TableScene:
                 if button.contains(logical_point) and button.enabled:
                     if name == "close_history":
                         self.history_open = False
+                    elif name == "close_pile":
+                        self.expanded_pile_player_id = None
                     elif name == "close_result":
                         self.result_open = False
+                    elif name == "close_private_query":
+                        self.private_query_open = False
                     return {"type": "LOCAL_PANEL", "panel": name}
             for name, button in self._info_buttons.items():
                 if button.contains(logical_point) and button.enabled:
+                    if name == "game_menu":
+                        return {"type": "LOCAL_PANEL", "panel": "game_menu"}
                     if name == "history":
                         self.history_open = True
                     elif name == "result":
                         self.result_open = True
+                    elif name == "private_query":
+                        self.private_query_open = True
                     return {"type": "LOCAL_PANEL", "panel": name}
             if self.modal:
                 intent = self._handle_modal_click(logical_point)
@@ -273,6 +676,11 @@ class TableScene:
                     if intent is not None:
                         self.preview_intents.append(intent)
                         return intent
+                    # A parameter/selection control may only update local
+                    # presentation state.  It still consumed this click;
+                    # do not let the fall-through blank-area handler clear
+                    # the value immediately afterwards.
+                    return None
             for name, button in self._action_buttons.items():
                 if button.contains(logical_point) and button.enabled:
                     if name == "send":
@@ -284,23 +692,46 @@ class TableScene:
                         return {"type": "PASS"}
                     if name == "skip":
                         return {"type": "SKIP_SKILL"}
+            pile_player = self._pile_hit(logical_point)
+            if pile_player is not None:
+                self.expanded_pile_player_id = pile_player
+                return {"type": "LOCAL_PANEL", "panel": "pile_detail", "player_id": pile_player}
             if self._player_target_hit(logical_point):
                 return self._select_target_intent(logical_point)
             if self.hovered_card is None:
                 if self.hovered_skill is None:
+                    self.clear_selection()
                     return None
                 index = self.hovered_skill
                 cards = self.view_model.skill_candidates if self.view_model.raw.get("current_phase") == "skill_selection" else self.view_model.skill_cards
                 card = cards[index] if index < len(cards) else {}
                 if self.view_model.raw.get("current_phase") == "skill_selection":
-                    self.selected_skill = index
-                    intent_type = "SELECT_SKILL"
+                    result = self.selection.click(
+                        scope="skill_candidate",
+                        key=skill_selection_key(card),
+                        index=index,
+                        view=self.view_model.raw,
+                    )
+                    self._sync_selection_fields()
+                    intent_type = "CONFIRM_SKILL_SELECTION" if result == "confirmed" else "SELECT_SKILL_CARD"
                 else:
                     if card.get("instance_id") not in (self.view_model.raw.get("skill_window") or {}).get("allowed_skill_ids", ()):
                         return None
-                    self.selected_skill = index
-                    self.modal = self._skill_modal(card)
-                    intent_type = "SELECT_SKILL_CARD"
+                    result = self.selection.click(
+                        scope="skill_use",
+                        key=skill_selection_key(card),
+                        index=index,
+                        view=self.view_model.raw,
+                    )
+                    self._sync_selection_fields()
+                    if result in {"selected", "switched"}:
+                        self.modal = None
+                        intent_type = "SELECT_SKILL_CARD"
+                    elif schema_for(int(card.get("skill_number", 0) or 0)).mode == "confirm":
+                        intent_type = "CONFIRM_SKILL"
+                    else:
+                        self.modal = self._skill_modal(card)
+                        intent_type = "OPEN_SKILL_PARAMETERS"
                 intent = {
                     "type": intent_type,
                     "index": index,
@@ -317,11 +748,45 @@ class TableScene:
                             self.selected_cards.add(index)
                     intent = {"type": "SELECT_EXCHANGE_CARD", "index": index, "selected": sorted(self.selected_cards)}
                 else:
-                    self.selected_card = None if self.selected_card == index else index
-                    intent = {"type": "SELECT_CARD", "index": index}
+                    card = self.view_model.own_cards[index]
+                    result = self.selection.click(
+                        scope="ordinary_card",
+                        key=card_selection_key(card, index),
+                        index=index,
+                        view=self.view_model.raw,
+                    )
+                    self._sync_selection_fields()
+                    if result == "confirmed":
+                        if not self._card_can_be_confirmed(card):
+                            self.action_status = "此牌目前不能出，請選擇標示為合法的牌。"
+                            return {"type": "LOCAL_STATUS", "message": self.action_status}
+                        intent = {"type": "CONFIRM_CARD", "index": index}
+                    else:
+                        if not self._card_can_be_selected(card):
+                            self.action_status = "此牌目前不能出；可查看但不會送出出牌操作。"
+                        intent = {"type": "SELECT_CARD", "index": index}
+            self.preview_intents.append(intent)
+            return intent
+        if pressed:
+            self.clear_selection()
+            intent = {"type": "CANCEL_SELECTION"}
             self.preview_intents.append(intent)
             return intent
         return None
+
+    def _auto_skip_normal_window(self):
+        raw = self.view_model.raw if self.view_model else {}
+        window = raw.get("skill_window") or {}
+        return (
+            window.get("phase") in {"BEFORE_PLAY", "BEFORE_BID"}
+            and "SKIP_SKILL" in raw.get("skill_actions", ())
+        )
+
+    def _card_can_be_selected(self, card):
+        return self._auto_skip_normal_window() or self.view_model.card_is_legal(card)
+
+    def _card_can_be_confirmed(self, card):
+        return self._auto_skip_normal_window() or self.view_model.card_is_legal(card)
 
     def handle_scroll(self, logical_point, amount):
         """Scroll only presentation panels; never submit a game action."""
@@ -336,6 +801,17 @@ class TableScene:
 
     def _exchange_mode(self):
         return bool(self.view_model and (self.view_model.raw.get("skill_window") or {}).get("phase") == "SKILL_EXCHANGE")
+
+    def _pile_hit(self, point):
+        """Return a pile owner only when this PlayerView grants history access."""
+        if not self.view_model or not self.view_model.history_access:
+            return None
+        for relative, rect in self._pile_rects.items():
+            player = self.view_model.relative_players.get(relative)
+            player_id = player.get("player_id") if player else None
+            if rect.collidepoint(point) and player_id and self._trick_piles.get(player_id):
+                return player_id
+        return None
 
     def _player_target_hit(self, point):
         if not self.modal or self.modal.get("kind") not in {"target", "target_card"}:
@@ -429,11 +905,16 @@ class TableScene:
     def draw(self, surface):
         vm = self.view_model or GuiViewModel.from_player_view({})
         self._fill(surface)
-        self._draw_topbar(surface, vm)
         self._draw_table(surface, vm)
+        # The table is the single felt surface.  Paint the small top-left
+        # information line after the felt so the table background cannot
+        # cover round/contract/trump data.
+        self._draw_topbar(surface, vm)
+        self._draw_persistent_statuses(surface, vm)
         self._draw_hand(surface, vm)
         self._draw_skills(surface, vm)
         self._draw_side_info(surface, vm)
+        self._draw_private_query_status(surface, vm)
         self._draw_action_panel(surface, vm)
         self.animations.draw(surface)
         self._draw_local_modals(surface, vm)
@@ -449,11 +930,14 @@ class TableScene:
             surface.blit(background, (0, 0))
         else:
             surface.fill(self.theme.background)
-            self.pygame.draw.rect(surface, (11, 18, 20), (0, 0, surface.get_width(), surface.get_height()), width=8)
+            # The fallback is intentionally a complete tabletop, not a small
+            # board surrounded by application chrome.
+            self.pygame.draw.rect(surface, self.theme.felt_dark, surface.get_rect())
+            self.pygame.draw.rect(surface, (11, 18, 20), surface.get_rect(), width=8)
+            self.pygame.draw.rect(surface, self.theme.gold, surface.get_rect().inflate(-18, -18), width=2, border_radius=18)
 
     def _draw_topbar(self, surface, vm):
         rect = self.pygame.Rect(TOPBAR)
-        draw_panel(surface, self.pygame, rect, self.theme, accent=self.theme.gold)
         raw = vm.raw
         contract = raw.get("contract") or {}
         contract_text = "尚未成立"
@@ -462,20 +946,24 @@ class TableScene:
         current = raw.get("current_trick") or {}
         phase = PHASE_NAMES.get(raw.get("current_phase"), raw.get("current_phase", "等待"))
         info = f"第 {raw.get('round_number', '-')} 輪  ·  第 {raw.get('trick_number', '-')} 墩  ·  {phase}"
-        draw_text(surface, self.pygame, info, rect.x + 14, rect.y + 8, self.theme, 16, bold=True)
+        draw_text(surface, self.pygame, info, rect.x, rect.y, self.theme, 16, bold=True)
         scores = "  ".join(
             f"{team.get('name', team.get('team_id'))}: {raw.get('team_scores', {}).get(team.get('team_id'), 0)}分"
             for team in raw.get("teams", ())
         )
         score_font = self.fonts.get(12)
-        draw_text(surface, self.pygame, ellipsize(score_font, scores or "等待玩家加入", 280), rect.right - 294, rect.y + 10, self.theme, 12, color=self.theme.gold, bold=True)
+        draw_text(surface, self.pygame, ellipsize(score_font, scores or "等待玩家加入", 370), rect.right - 390, rect.y + 2, self.theme, 12, color=self.theme.gold, bold=True)
         details = (
             f"合約 {contract_text} · 莊家 {_player_name(raw, contract.get('bidder_id'))} · "
             f"合約王牌 {_suit_label(contract.get('original_trump'))} · "
             f"本墩王牌 {_suit_label(current.get('actual_trump', current.get('trump')))} · "
             f"首引 {_suit_label(current.get('lead_suit'))}"
         )
-        draw_text(surface, self.pygame, ellipsize(self.fonts.get(11), details, rect.width - 28), rect.x + 14, rect.y + 35, self.theme, 11, color=self.theme.muted)
+        draw_text(surface, self.pygame, ellipsize(self.fonts.get(11), details, rect.width - 125), rect.x, rect.y + 25, self.theme, 11, color=self.theme.muted)
+        self._info_buttons = {}
+        menu = Button(self.pygame.Rect(rect.right - 104, rect.y + 23, 104, 28), "遊戲選單", enabled=True)
+        menu.draw(surface, self.pygame, self.fonts.get(11), self.theme)
+        self._info_buttons["game_menu"] = menu
 
     def _draw_table(self, surface, vm):
         rect = self.pygame.Rect(TABLE)
@@ -487,7 +975,94 @@ class TableScene:
         for relative, position in player_panel_rects(tuple(rect)).items():
             self._player_rects[relative] = self.pygame.Rect(position)
             self._draw_player_panel(surface, vm, relative, self.pygame.Rect(position))
+        self._draw_public_exposures(surface, vm)
+        self._draw_trick_piles(surface, vm, rect)
         self._draw_trick(surface, vm, rect)
+
+    def _draw_public_exposures(self, surface, vm):
+        """Show only Server-authorized public cards beside their owner."""
+        grouped = {}
+        for item in vm.raw.get("public_hand_exposures") or ():
+            player_id = item.get("player_id")
+            if player_id is None:
+                continue
+            if item.get("cards"):
+                grouped.setdefault(player_id, []).extend(item.get("cards") or ())
+            elif item.get("card"):
+                grouped.setdefault(player_id, []).append(item.get("card"))
+        player_to_relative = {
+            player.get("player_id"): relative
+            for relative, player in vm.relative_players.items()
+            if player
+        }
+        for player_id, cards in grouped.items():
+            relative = player_to_relative.get(player_id)
+            anchor = self._player_rects.get(relative)
+            if anchor is None:
+                continue
+            if relative == "top":
+                x, y = anchor.x, anchor.bottom + 6
+            elif relative == "bottom":
+                x, y = anchor.x, anchor.y - 48
+            elif relative == "left":
+                x, y = anchor.right + 8, anchor.y + 4
+            else:
+                x, y = anchor.x - 42 * min(3, len(cards)) - 8, anchor.y + 4
+            draw_text(surface, self.pygame, "公開牌", x, y - 15, self.theme, 9, color=self.theme.gold, bold=True)
+            for index, card in enumerate(cards[:3]):
+                draw_card(
+                    surface,
+                    self.pygame,
+                    self.pygame.Rect(x + index * 36, y, 32, 44),
+                    self.theme,
+                    card,
+                    compact=True,
+                )
+
+    def _draw_trick_piles(self, surface, vm, table_rect):
+        """Draw small, growing won-trick piles from authorized summaries."""
+        self._pile_rects = {
+            relative: self.pygame.Rect(rect)
+            for relative, rect in trick_pile_rects(tuple(table_rect)).items()
+        }
+        player_to_relative = {
+            player.get("player_id"): relative
+            for relative, player in vm.relative_players.items()
+            if player
+        }
+        revealed = vm.history_access
+        for player_id, tricks in self._trick_piles.items():
+            relative = player_to_relative.get(player_id)
+            if relative not in self._pile_rects:
+                continue
+            anchor = self._pile_rects[relative]
+            # Four cards are one completed trick.  A few offset groups make
+            # growth visible without trying to paint all 52 cards at once.
+            visible_tricks = [
+                trick for trick in tricks
+                if self._trick_key(trick, vm.raw.get("round_number")) not in self._active_trick_collections
+            ]
+            visible_groups = min(len(visible_tricks), 5)
+            for group_index in range(visible_groups):
+                trick = visible_tricks[-visible_groups + group_index]
+                group_x = anchor.x + min(group_index * 4, max(0, anchor.width - 44))
+                group_rect = self.pygame.Rect(group_x, anchor.y + group_index * 2, 42, 54)
+                plays = tuple(trick.get("plays", ()))
+                card = plays[0].get("card") if plays and revealed else None
+                draw_card(
+                    surface,
+                    self.pygame,
+                    group_rect,
+                    self.theme,
+                    card,
+                    face_down=not revealed,
+                    compact=True,
+                )
+            if tricks:
+                label = f"墩堆 {len(tricks)}/13"
+                draw_text(surface, self.pygame, label, anchor.x, anchor.bottom + 2, self.theme, 10, color=self.theme.gold, bold=True)
+                if revealed:
+                    draw_text(surface, self.pygame, "可查看", anchor.x + 48, anchor.bottom + 2, self.theme, 9, color=self.theme.green)
 
     def _draw_player_panel(self, surface, vm, relative, rect):
         player = vm.relative_players.get(relative)
@@ -505,7 +1080,10 @@ class TableScene:
             self.theme.gold if selected_target else self.theme.blue if targetable
             else self.theme.gold if active else self.theme.green if eligible else self.theme.border
         )
-        draw_panel(surface, self.pygame, rect, self.theme, accent=border)
+        # Player identity is an anchored tabletop label, not a fourth set of
+        # application panels.  The thin underline and avatar ring preserve
+        # hit testing/target feedback without painting a card-sized block.
+        self.pygame.draw.line(surface, border, (rect.x, rect.bottom + 2), (rect.right, rect.bottom + 2), 2)
         name = player.get("name", player.get("player_id", "玩家"))
         marker = " ▶" if active else ""
         title = ellipsize(self.fonts.get(14, bold=True), f"{name}{marker}", max(40, rect.width - 46))
@@ -517,18 +1095,30 @@ class TableScene:
         draw_text(surface, self.pygame, title, rect.x + 33, rect.y + 7, self.theme, 14, color=self.theme.gold if active else self.theme.white, bold=True)
         team_label = _team_name(raw, player.get("team_id"))
         seat_team = f"座位 {player.get('seat_id', '-')}  {team_label}"
+        round_tricks = player.get("round_trick_count", player.get("trick_count"))
+        if round_tricks is None:
+            round_tricks = sum(
+                1 for trick in raw.get("completed_tricks", ())
+                if trick.get("winner_id") == player.get("player_id")
+            )
         stats = (
-            f"手牌 {player.get('hand_count', 0)}  本輪墩 {player.get('round_trick_count', player.get('trick_count', 0))}  "
+            f"手牌 {player.get('hand_count', 0)}  本輪墩 {round_tricks}  "
             f"累積 {player.get('score', 0)}分"
         )
         draw_text(surface, self.pygame, seat_team, rect.x + 33, rect.y + 29, self.theme, 10, color=self.theme.muted)
         draw_text(surface, self.pygame, stats, rect.x + 8, rect.y + 44, self.theme, 10, color=self.theme.muted)
+        if player.get("player_id") == raw.get("player_id") and vm.history_access:
+            draw_text(surface, self.pygame, "牌海查看權限", rect.right - 88, rect.y + 29, self.theme, 9, color=self.theme.green)
         if eligible:
             draw_text(surface, self.pygame, "✓", rect.right - 20, rect.y + 7, self.theme, 14, color=self.theme.green, bold=True)
 
     def _draw_trick(self, surface, vm, table_rect):
-        trick = vm.current_trick if vm.current_trick and vm.current_trick.get("plays") else vm.last_completed_trick
-        label = "目前牌桌" if vm.current_trick and vm.current_trick.get("plays") else "上一墩結果"
+        current = vm.current_trick or {}
+        last = vm.last_completed_trick or {}
+        last_key = self._trick_key(last, vm.raw.get("round_number")) if last.get("trick_number") else None
+        collecting = last_key in self._active_trick_collections if last_key else False
+        trick = current if current.get("plays") or not collecting else last
+        label = "目前牌桌" if current.get("plays") else "收牌中" if collecting else "下一墩"
         draw_text(surface, self.pygame, label, table_rect.centerx - 35, table_rect.centery - 96, self.theme, 13, color=self.theme.cream, bold=True)
         if not trick:
             draw_text(surface, self.pygame, "尚未出牌", table_rect.centerx - 30, table_rect.centery - 5, self.theme, 13, color=self.theme.muted)
@@ -560,7 +1150,6 @@ class TableScene:
 
     def _draw_hand(self, surface, vm):
         rect = self.pygame.Rect(HAND)
-        draw_panel(surface, self.pygame, rect, self.theme, title="我的普通手牌", accent=self.theme.gold)
         cards = vm.own_cards
         self._hand_rects = []
         self._hand_draw_rects = []
@@ -568,7 +1157,7 @@ class TableScene:
             draw_text(surface, self.pygame, "尚未取得手牌", rect.x + 16, rect.y + 55, self.theme, 15, color=self.theme.muted)
             return
         visible_cards = list(cards[:13])
-        card_rects = adaptive_hand_rects(tuple(rect), len(visible_cards))
+        card_rects = adaptive_hand_rects(tuple(rect), len(visible_cards), card_size=(70, 88))
         for index, card in enumerate(visible_cards):
             card_rect = self.pygame.Rect(card_rects[index])
             self._hand_rects.append(card_rect)
@@ -590,21 +1179,38 @@ class TableScene:
             draw_text(surface, self.pygame, str(index + 1), draw_rect.x + 4, draw_rect.bottom - 17, self.theme, 11, color=self.theme.black if not hidden else self.theme.felt_dark, bold=True)
 
     def _draw_skills(self, surface, vm):
-        rect = self.pygame.Rect(SKILLS)
         selecting = vm.raw.get("current_phase") == "skill_selection"
-        title = "本輪功能牌三選一（候選）" if selecting else "我的功能牌"
-        draw_panel(surface, self.pygame, rect, self.theme, title=title, accent=self.theme.gold if selecting else self.theme.blue)
+        rect = self.pygame.Rect(floating_panel_rect("skill_selection")) if selecting else self.pygame.Rect(SKILLS)
+        if selecting:
+            overlay = self.pygame.Surface(surface.get_size(), self.pygame.SRCALPHA)
+            overlay.fill((0, 0, 0, 82))
+            surface.blit(overlay, (0, 0))
+            draw_text(surface, self.pygame, "本輪候選功能牌", rect.x + 24, rect.y + 12, self.theme, 18, color=self.theme.gold, bold=True)
         cards = vm.skill_candidates if selecting else vm.skill_cards
         self._skill_rects = []
         self._skill_indexes = []
         if not cards:
-            message = "等待其他玩家完成候選選擇…" if selecting else "目前沒有已授權的功能牌"
-            draw_text(surface, self.pygame, message, rect.x + 16, rect.y + 55, self.theme, 13, color=self.theme.muted)
+            if selecting:
+                draw_text(surface, self.pygame, "等待其他玩家完成候選選擇…", rect.x + 24, rect.y + 58, self.theme, 13, color=self.theme.muted)
             return
-        width = min(180, max(120, (rect.width - 30) // min(len(cards), 4) - 8))
-        visible = list(enumerate(cards))[self.skill_scroll:self.skill_scroll + 4]
+        if selecting:
+            columns = min(len(cards), 3)
+            width = min(270, max(120, (rect.width - 30) // max(1, columns) - 8))
+            card_height = 236
+        else:
+            # Held skills share the right-hand tabletop area with no enclosing
+            # rail. Two compact columns keep up to four cards readable; the
+            # existing wheel/page state still supports larger inventories.
+            columns = 2
+            width = max(112, (rect.width - 12) // columns - 6)
+            card_height = 74
+        visible = list(enumerate(cards))[self.skill_scroll:self.skill_scroll + (3 if selecting else 4)]
         for column, (index, card) in enumerate(visible):
-            card_rect = self.pygame.Rect(rect.x + 12 + column * (width + 8), rect.y + 34, width, 84)
+            if selecting:
+                card_rect = self.pygame.Rect(rect.x + 24 + column * (width + 8), rect.y + 54, width, card_height)
+            else:
+                row, col = divmod(column, columns)
+                card_rect = self.pygame.Rect(rect.x + col * (width + 8), rect.y + row * (card_height + 6), width, card_height)
             self._skill_rects.append(card_rect)
             self._skill_indexes.append(index)
             if vm.raw.get("current_phase") == "skill_selection":
@@ -622,58 +1228,89 @@ class TableScene:
                 hovered=self.hovered_skill == index,
             )
         if selecting:
-            hint = "點擊一張候選功能牌即可送出選擇" if "SELECT_SKILL" in vm.raw.get("skill_actions", ()) else "已送出或等待其他玩家完成選擇"
-            draw_text(surface, self.pygame, hint, rect.right - 300, rect.bottom - 22, self.theme, 11, color=self.theme.muted)
+            hint = "第一次點擊選取，再點擊同一張確認" if "SELECT_SKILL" in vm.raw.get("skill_actions", ()) else "已送出或等待其他玩家完成選擇"
+            draw_text(surface, self.pygame, hint, rect.x + 24, rect.bottom - 28, self.theme, 12, color=self.theme.muted)
 
     def _draw_side_info(self, surface, vm):
         rect = self.pygame.Rect(SIDE_INFO)
-        draw_panel(surface, self.pygame, rect, self.theme, title="公開資訊", accent=self.theme.green)
         raw = vm.raw
-        y = rect.y + 42
+        y = rect.y
         reward = raw.get("skill_reward")
-        draw_text(surface, self.pygame, "公開獎勵", rect.x + 12, y, self.theme, 13, color=self.theme.gold, bold=True)
+        reward_name = (reward or {}).get("name", "尚未公開")
+        draw_text(surface, self.pygame, f"公開獎勵：{reward_name}", rect.x, y, self.theme, 12, color=self.theme.gold, bold=True)
         y += 20
-        draw_text(surface, self.pygame, (reward or {}).get("name", "尚未公開"), rect.x + 12, y, self.theme, 12, color=self.theme.muted)
-        y += 34
-        draw_text(surface, self.pygame, "公開技能事件", rect.x + 12, y, self.theme, 13, color=self.theme.gold, bold=True)
-        y += 22
-        events = raw.get("public_events", ())[-5:]
+        events = raw.get("public_events", ())[-3:]
         if not events:
-            draw_text(surface, self.pygame, "尚無事件", rect.x + 12, y, self.theme, 12, color=self.theme.muted)
+            draw_text(surface, self.pygame, "最近事件：尚無", rect.x, y, self.theme, 11, color=self.theme.muted)
             y += 25
         for event in events:
             payload = event.get("payload", {})
             text = _event_label(event.get("event_type", "事件"))
             if payload.get("skill_name"):
                 text += f": {payload['skill_name']}"
-            draw_wrapped_text(surface, self.pygame, text, self.pygame.Rect(rect.x + 12, y, rect.width - 24, 32), self.theme, 11)
-            y += 30
-        self._info_buttons = {}
+            draw_wrapped_text(surface, self.pygame, text, self.pygame.Rect(rect.x, y, rect.width, 28), self.theme, 10)
+            y += 24
         if vm.raw.get("private_trick_history"):
-            button = Button(self.pygame.Rect(rect.x + 10, rect.bottom - 140, rect.width - 20, 25), "查看私人牌海", enabled=True)
+            button = Button(self.pygame.Rect(rect.x, rect.bottom + 6, 122, 24), "查看私人牌海", enabled=True)
             button.draw(surface, self.pygame, self.fonts.get(11), self.theme)
             self._info_buttons["history"] = button
         if vm.raw.get("round_result") or vm.raw.get("final_result"):
-            button = Button(self.pygame.Rect(rect.x + 10, rect.bottom - 110, rect.width - 20, 25), "查看結算", enabled=True)
+            button = Button(self.pygame.Rect(rect.x + 132, rect.bottom + 6, 100, 24), "查看結算", enabled=True)
             button.draw(surface, self.pygame, self.fonts.get(11), self.theme)
             self._info_buttons["result"] = button
-        y = rect.bottom - 78
-        draw_text(surface, self.pygame, "私人資訊", rect.x + 12, y, self.theme, 13, color=self.theme.gold, bold=True)
-        y += 21
-        draw_text(surface, self.pygame, f"本輪倍率 ×{raw.get('personal_round_multiplier', '1')}", rect.x + 12, y, self.theme, 12, color=self.theme.muted)
-        y += 19
-        draw_text(surface, self.pygame, f"本輪加分 +{raw.get('personal_round_bonus', 0)}", rect.x + 12, y, self.theme, 12, color=self.theme.muted)
-        if vm.flash_active:
-            draw_text(surface, self.pygame, "Flash：白牌位置模式", rect.x + 12, rect.bottom - 22, self.theme, 11, color=self.theme.warning)
+        if self._private_query_results:
+            button = Button(self.pygame.Rect(rect.x, rect.bottom + 36, 122, 24), "查看隱者之紫", enabled=True)
+            button.draw(surface, self.pygame, self.fonts.get(11), self.theme)
+            self._info_buttons["private_query"] = button
+
+    def _draw_private_query_status(self, surface, vm):
+        """Keep the authorized one-card lookup visible beyond animations.
+
+        This is deliberately plain text on the felt.  The detailed private
+        history remains available through its dedicated local view, while the
+        latest answer is not allowed to become another permanent panel.
+        """
+        if not self._private_query_results:
+            return
+        rect = self.pygame.Rect(PRIVATE_QUERY_STATUS)
+        latest = self._private_query_results[-1]
+        text = self._private_query_text(
+            latest["event_type"], latest["payload"],
+            {
+                "round_number": latest.get("round_number") or vm.raw.get("round_number"),
+                "trick_number": latest.get("trick_number") or vm.raw.get("trick_number"),
+                "players": vm.raw.get("players", ()),
+            },
+        )
+        draw_wrapped_text(surface, self.pygame, text, rect, self.theme, 11, color=self.theme.cream)
+
+    def _draw_persistent_statuses(self, surface, vm):
+        """Draw compact authoritative status text between table and hand."""
+        if not self._persistent_statuses:
+            return
+        x, y = HAND[0], HAND[1] - 22
+        for text, color in self._persistent_statuses.values():
+            font = self.fonts.get(11, bold=True)
+            width = min(220, font.size(text)[0])
+            if x + width > HAND[0] + HAND[2]:
+                x, y = HAND[0], y - 23
+            draw_text(surface, self.pygame, text, x, y, self.theme, 11, color=color, bold=True)
+            x += width + 14
 
     def _draw_local_modals(self, surface, vm):
         self._modal_buttons = {}
         if self.history_open:
             self._draw_history_modal(surface, vm)
+        elif self.expanded_pile_player_id is not None:
+            self._draw_pile_detail_modal(surface, vm)
         elif getattr(self, "result_open", False):
             self._draw_result_modal(surface, vm)
+        elif getattr(self, "private_query_open", False):
+            self._draw_private_query_modal(surface, vm)
+        elif vm.raw.get("current_phase") in {"round_settlement", "post_round"} and vm.raw.get("round_result"):
+            self._draw_settlement_overlay(surface, vm)
 
-    def _modal_frame(self, surface, title):
+    def _modal_frame(self, surface, title, close_key=None):
         overlay = self.pygame.Surface(surface.get_size(), self.pygame.SRCALPHA)
         overlay.fill((0, 0, 0, 125))
         surface.blit(overlay, (0, 0))
@@ -681,7 +1318,7 @@ class TableScene:
         draw_panel(surface, self.pygame, rect, self.theme, title=title, accent=self.theme.gold)
         close = Button(self.pygame.Rect(rect.right - 130, rect.y + 10, 110, 28), "關閉", enabled=True)
         close.draw(surface, self.pygame, self.fonts.get(11), self.theme)
-        self._modal_buttons["close_history" if title == "本輪私人牌海" else "close_result"] = close
+        self._modal_buttons[close_key or ("close_history" if title == "本輪私人牌海" else "close_result")] = close
         return rect
 
     def _draw_history_modal(self, surface, vm):
@@ -703,12 +1340,67 @@ class TableScene:
         result = vm.raw.get("final_result") or vm.raw.get("round_result") or {}
         draw_wrapped_text(surface, self.pygame, _result_summary(result), self.pygame.Rect(rect.x + 20, rect.y + 58, rect.width - 40, rect.height - 100), self.theme, 14, color=self.theme.cream)
 
-    def _draw_action_panel(self, surface, vm):
-        """Render mouse controls from the current authorized action window."""
-        from bridge_game.gui.layout import ACTION_PANEL
+    def _draw_private_query_modal(self, surface, vm):
+        rect = self._modal_frame(surface, "隱者之紫・本輪查詢紀錄", close_key="close_private_query")
+        y = rect.y + 56
+        for item in reversed(self._private_query_results):
+            text = self._private_query_text(
+                item["event_type"], item["payload"],
+                {
+                    "round_number": item.get("round_number") or vm.raw.get("round_number"),
+                    "trick_number": item.get("trick_number") or vm.raw.get("trick_number"),
+                    "players": vm.raw.get("players", ()),
+                },
+            )
+            draw_wrapped_text(surface, self.pygame, text, self.pygame.Rect(rect.x + 20, y, rect.width - 40, 48), self.theme, 13, color=self.theme.cream)
+            y += 55
+            if y > rect.bottom - 55:
+                break
+        draw_text(surface, self.pygame, "結果只代表查詢當下，不會追蹤後續重洗或交換。", rect.x + 20, rect.bottom - 34, self.theme, 11, color=self.theme.muted)
 
-        rect = self.pygame.Rect(ACTION_PANEL)
-        draw_panel(surface, self.pygame, rect, self.theme, title="操作", accent=self.theme.blue)
+    def _draw_pile_detail_modal(self, surface, vm):
+        rect = self._modal_frame(surface, "已完成牌海（Server 授權）", close_key="close_pile")
+        player_id = self.expanded_pile_player_id
+        title = _player_name(vm.raw, player_id)
+        draw_text(surface, self.pygame, f"{title} 的贏墩牌堆", rect.x + 20, rect.y + 48, self.theme, 15, color=self.theme.gold, bold=True)
+        tricks = self._trick_piles.get(player_id, ())
+        if not vm.history_access:
+            draw_text(surface, self.pygame, "目前沒有這項牌海查看權限。", rect.x + 20, rect.y + 88, self.theme, 14, color=self.theme.warning)
+            return
+        # The expanded view is still card-shaped.  It never synthesizes card
+        # faces: only plays present in the authorized private history are
+        # rendered face-up.
+        x, y = rect.x + 24, rect.y + 92
+        for trick in tricks:
+            draw_text(surface, self.pygame, f"第 {trick.get('trick_number', '?')} 墩", x, y, self.theme, 11, color=self.theme.muted)
+            y += 22
+            plays = tuple(trick.get("plays", ()))
+            for index, play in enumerate(plays[:4]):
+                card_rect = self.pygame.Rect(x + index * 70, y, 58, 72)
+                draw_card(surface, self.pygame, card_rect, self.theme, play.get("card"), compact=True)
+            y += 82
+            if y > rect.bottom - 68:
+                break
+        draw_text(surface, self.pygame, "關閉後仍保留牌桌上的授權翻面牌堆。", rect.x + 20, rect.bottom - 34, self.theme, 11, color=self.theme.muted)
+
+    def _draw_settlement_overlay(self, surface, vm):
+        """Non-blocking round result overlay; Server remains the authority."""
+        rect = self.pygame.Rect(floating_panel_rect("settlement"))
+        overlay = self.pygame.Surface(surface.get_size(), self.pygame.SRCALPHA)
+        overlay.fill((0, 0, 0, 84))
+        surface.blit(overlay, (0, 0))
+        draw_panel(surface, self.pygame, rect, self.theme, title="本輪結算", accent=self.theme.gold)
+        result = vm.raw.get("round_result") or {}
+        draw_wrapped_text(surface, self.pygame, _result_summary(result), self.pygame.Rect(rect.x + 20, rect.y + 52, rect.width - 40, rect.height - 70), self.theme, 13, color=self.theme.cream)
+
+    def _draw_action_panel(self, surface, vm):
+        """Render compact controls directly on the lower-right felt.
+
+        The method name is retained for the existing scene lifecycle, but it
+        no longer draws an action panel.  Normal table states use one concise
+        prompt and individually painted buttons in ``OPERATION``.  The center
+        is therefore reserved for the trick and its animations.
+        """
         self._action_buttons = {}
         self._control_buttons = {}
         phase = vm.raw.get("current_phase")
@@ -720,142 +1412,143 @@ class TableScene:
             own_window = "SUBMIT_SECRET_CHOICE" in vm.raw.get("skill_actions", ())
         elif window.get("player_id") is not None:
             own_window = window.get("player_id") == vm.raw.get("player_id")
-        prompt = self._prompt(vm, own_window)
-        draw_wrapped_text(surface, self.pygame, prompt, self.pygame.Rect(rect.x + 10, rect.y + 30, rect.width - 20, 30), self.theme, 11, color=self.theme.cream)
-        y = rect.y + 61
-        if own_window and phase == "bidding":
+        skill_phase = window.get("phase")
+        rect = self.pygame.Rect(OPERATION)
+        prompt = "處理中…" if self.pending else self._prompt(vm, own_window)
+        prompt_color = self.theme.warning if self.pending else (self.theme.cream if own_window else self.theme.muted)
+        draw_text(surface, self.pygame, ellipsize(self.fonts.get(12, bold=True), prompt, rect.width), rect.x, rect.y, self.theme, 12, color=prompt_color, bold=True)
+        y = rect.y + 23
+        if own_window and phase in {"bidding", "BEFORE_BID", "before_bid"}:
             self._draw_bid_controls(surface, vm, rect, y)
         elif own_window and window.get("phase") == "SKILL_EXCHANGE":
             count = int(window.get("choice_count", 0))
-            draw_text(surface, self.pygame, f"秘密交換：{len(self.selected_cards)}/{count} 張", rect.x + 10, y, self.theme, 11, color=self.theme.warning)
-            y += 22
-            self._add_button(surface, rect, "confirm_exchange", "確認交換", y, len(self.selected_cards) == count and "SUBMIT_SECRET_CHOICE" in vm.raw.get("skill_actions", ()))
-            self._add_button(surface, rect, "cancel_selection", "清除選取", y + 29, bool(self.selected_cards))
+            draw_text(surface, self.pygame, f"交換 {len(self.selected_cards)}/{count} 張", rect.x, y, self.theme, 10, color=self.theme.warning)
+            y += 19
+            button_width = (rect.width - 8) // 2
+            self._add_button(surface, rect, "confirm_exchange", "確認交換", y, len(self.selected_cards) == count and "SUBMIT_SECRET_CHOICE" in vm.raw.get("skill_actions", ()), button_width, rect.x)
+            self._add_button(surface, rect, "cancel_selection", "清除", y, bool(self.selected_cards), button_width, rect.x + button_width + 8)
+        elif own_window and self.selected_skill is not None and phase != "player_turn" and not self.modal:
+            cards = vm.skill_candidates if phase == "skill_selection" else vm.skill_cards
+            selected = cards[self.selected_skill] if self.selected_skill < len(cards) else {}
+            draw_text(surface, self.pygame, f"#{selected.get('skill_number', '?')} {selected.get('name', '功能牌')}", rect.x, y, self.theme, 10, color=self.theme.warning)
         elif own_window and self.selected_card is not None and phase == "player_turn":
             selected = vm.own_cards[self.selected_card] if self.selected_card < len(vm.own_cards) else {}
             label = "已選取白牌" if selected.get("hidden") else f"已選取 {card_label(selected)}"
-            draw_text(surface, self.pygame, label, rect.x + 10, y, self.theme, 11, color=self.theme.warning)
-            y += 22
-            self._add_button(surface, rect, "confirm_card", "確認出牌", y, True)
-            self._add_button(surface, rect, "cancel_selection", "取消選取", y + 29, True)
+            draw_text(surface, self.pygame, label, rect.x, y, self.theme, 10, color=self.theme.warning)
+            y += 19
+            button_width = (rect.width - 8) // 2
+            self._add_button(surface, rect, "confirm_card", "確認出牌", y, True, button_width, rect.x)
+            self._add_button(surface, rect, "cancel_selection", "取消", y, True, button_width, rect.x + button_width + 8)
         elif own_window and self.modal:
             skill = self.modal.get("skill", {})
-            draw_wrapped_text(surface, self.pygame, f"#{skill.get('skill_number', '?')} {skill.get('name', '功能牌')}", self.pygame.Rect(rect.x + 10, y, rect.width - 20, 26), self.theme, 11, color=self.theme.gold)
-            y += 28
+            draw_text(surface, self.pygame, f"#{skill.get('skill_number', '?')} {skill.get('name', '功能牌')}", rect.x, y, self.theme, 10, color=self.theme.gold)
+            y += 19
             self._draw_skill_controls(surface, vm, rect, y)
-        elif own_window and window.get("phase") in {"PRE_BIDDING", "BEFORE_BID", "POST_BIDDING", "BEFORE_PLAY"}:
-            self._add_button(surface, rect, "skip_skill", "跳過技能", y, "SKIP_SKILL" in vm.raw.get("skill_actions", ()))
-        else:
-            draw_wrapped_text(surface, self.pygame, "等待其他玩家完成操作…", self.pygame.Rect(rect.x + 10, y, rect.width - 20, 35), self.theme, 11, color=self.theme.muted)
+        elif own_window and window.get("phase") in {"PRE_BIDDING", "POST_BIDDING"}:
+            self._add_button(surface, rect, "skip_skill", "跳過", y, "SKIP_SKILL" in vm.raw.get("skill_actions", ()), rect.width, rect.x)
         if self.debug_input:
-            input_rect = self.pygame.Rect(rect.x + 10, rect.bottom - 42, rect.width - 20, 28)
+            input_rect = self.pygame.Rect(rect.x, rect.bottom - 28, rect.width, 24)
             self.pygame.draw.rect(surface, self.theme.panel_alt, input_rect, border_radius=5)
             draw_text(surface, self.pygame, self.command_text or "Debug 指令", input_rect.x + 6, input_rect.y + 6, self.theme, 10, color=self.theme.muted)
         if self.action_status:
-            draw_wrapped_text(surface, self.pygame, self.action_status, self.pygame.Rect(rect.x + 10, rect.bottom - 77, rect.width - 20, 30), self.theme, 10, color=self.theme.warning)
-        if self.modal and (self.modal.get("kind") == "parameters" or (self.modal.get("kind") == "target_card" and self.selected_target)):
-            self._draw_parameter_modal(surface, vm)
+            status = self._short_status(self.action_status)
+            draw_text(surface, self.pygame, ellipsize(self.fonts.get(10), status, rect.width), rect.x, rect.bottom - 15, self.theme, 10, color=self.theme.warning)
+
+    def _draw_floating_control_backdrop(self, surface, rect):
+        """Deprecated no-op retained for old preview callers."""
+        return None
+
+    @staticmethod
+    def _short_status(text):
+        value = str(text or "")
+        if "等待伺服器" in value or "正在跳過技能" in value or "正常操作已送出" in value:
+            return "處理中…"
+        return value
 
     def _prompt(self, vm, own_window):
         if not own_window:
             return "等待其他玩家…"
         phase = vm.raw.get("current_phase")
         if phase == "skill_selection":
-            return "請選擇一張候選功能牌" if own_window else "等待其他玩家完成選擇"
-        if phase == "bidding":
-            return "輪到你叫牌"
+            return "選擇功能牌"
+        if phase in {"bidding", "BEFORE_BID", "before_bid"}:
+            return "叫牌"
         if (vm.raw.get("skill_window") or {}).get("phase") == "SKILL_EXCHANGE":
-            return "請選擇交換牌"
+            return "選擇交換牌"
         if vm.raw.get("pending_replay"):
-            return "敗者食塵：請重新出牌"
+            return "重新出牌"
         if self.modal:
-            return "請完成技能參數"
-        return "請選擇手牌並確認"
+            return "選擇目標" if self.modal.get("kind") in {"target", "target_card"} else "選擇參數"
+        if self.selected_card is not None:
+            return "再次點擊確認"
+        if self.selected_skill is not None:
+            return "再次點擊確認"
+        return "選牌出牌"
 
-    def _add_button(self, surface, panel, name, label, y, enabled=True, width=None, x=None):
+    def _add_button(self, surface, panel, name, label, y, enabled=True, width=None, x=None, font_size=11, height=25):
         width = width or panel.width - 20
         x = panel.x + 10 if x is None else x
-        button = Button(self.pygame.Rect(x, y, width, 25), label, enabled=bool(enabled))
-        button.draw(surface, self.pygame, self.fonts.get(11), self.theme, hovered=False)
+        button = Button(self.pygame.Rect(x, y, width, height), label, enabled=bool(enabled))
+        button.draw(surface, self.pygame, self.fonts.get(font_size), self.theme, hovered=False)
         self._control_buttons[name] = button
-        return y + 29
+        return y + height + 4
 
     def _draw_bid_controls(self, surface, vm, rect, y):
         legal = "BID" in vm.raw.get("legal_actions", ())
-        small = 22
+        small = 24
         for index, level in enumerate(range(1, 8)):
-            self._add_button(surface, rect, f"bid_level:{level}", str(level), y, legal, small, rect.x + 10 + index * 25)
-        y += 29
+            self._add_button(surface, rect, f"bid_level:{level}", str(level), y, legal, small, rect.x + index * 25, font_size=10, height=22)
+        y += 26
         strains = (("clubs", "♣"), ("diamonds", "♦"), ("hearts", "♥"), ("spades", "♠"), ("no_trump", "NT"))
-        width = (rect.width - 28) // 2
+        width = (rect.width - 16) // 5
         for index, (key, label) in enumerate(strains):
-            self._add_button(surface, rect, f"bid_strain:{key}", label, y + (index // 2) * 29, legal, width, rect.x + 10 + (index % 2) * (width + 8))
-        y += 87
-        draw_text(surface, self.pygame, f"合約：{self.selected_parameters.get('level', '–')} {self.selected_parameters.get('strain', '–')}", rect.x + 10, y, self.theme, 10, color=self.theme.muted)
+            self._add_button(surface, rect, f"bid_strain:{key}", label, y, legal, width, rect.x + index * (width + 4), font_size=9, height=22)
+        y += 26
+        contract = f"{self.selected_parameters.get('level', '–')} {self.selected_parameters.get('strain', '–')}"
+        draw_text(surface, self.pygame, f"合約 {contract}", rect.x, y, self.theme, 9, color=self.theme.muted)
         y += 17
-        self._add_button(surface, rect, "confirm_bid", "確認叫牌", y, legal and all(key in self.selected_parameters for key in ("level", "strain")), width)
-        self._add_button(surface, rect, "pass", "Pass", y, "PASS" in vm.raw.get("legal_actions", ()), width, rect.x + 10 + width + 8)
+        button_width = (rect.width - 8) // 2
+        self._add_button(surface, rect, "confirm_bid", "確認", y, legal and all(key in self.selected_parameters for key in ("level", "strain")), button_width, rect.x, height=22)
+        self._add_button(surface, rect, "pass", "Pass", y, "PASS" in vm.raw.get("legal_actions", ()), button_width, rect.x + button_width + 8, height=22)
 
     def _draw_skill_controls(self, surface, vm, rect, y):
         modal = self.modal or {}
         if modal.get("kind") in {"target", "target_card"}:
-            draw_text(surface, self.pygame, f"目標：{self.selected_target or '請點擊桌上玩家'}", rect.x + 10, y, self.theme, 10, color=self.theme.muted)
+            draw_text(surface, self.pygame, f"目標：{self.selected_target or '點擊玩家'}", rect.x, y, self.theme, 10, color=self.theme.muted)
             y += 20
             if modal.get("kind") == "target_card":
                 for index, value in enumerate(("AS", "KH", "QD", "JC")):
-                    self._add_button(surface, rect, f"param:card:{value}", value, y + (index // 2) * 25, True, (rect.width - 28) // 2, rect.x + 10 + (index % 2) * ((rect.width - 28) // 2 + 8))
-                y += 50
+                    width = (rect.width - 8) // 4
+                    self._add_button(surface, rect, f"param:card:{value}", value, y, True, width, rect.x + index * (width + 3), font_size=9, height=22)
+                y += 26
         else:
             number = int(modal.get("skill", {}).get("skill_number", 0) or 0)
-            window = vm.raw.get("skill_window") or {}
-            if number == 5:
-                values = [("count", str(value)) for value in window.get("allowed_counts", (1, 2, 3))]
-            elif number in {14, 21}:
-                values = [("trump" if number == 14 else "suit", value) for value in window.get("allowed_trumps" if number == 14 else "allowed_suits", ())]
-            elif number == 18:
-                values = [("level", str(level)) for level in range(1, 8)] + [("strain", value) for value in ("clubs", "diamonds", "hearts", "spades", "no_trump")]
-            elif number == 11:
-                values = [("card", f"{rank}{suit}") for suit in ("C", "D", "H", "S") for rank in ("A", "K", "Q")]
-            elif number == 22:
-                values = [("card", value) for value in ("AS", "KH", "QD")]
-            else:
-                values = []
-            width = (rect.width - 28) // 2
-            for index, (key, value) in enumerate(values[:8]):
-                self._add_button(surface, rect, f"param:{key}:{value}", value, y + (index // 2) * 25, True, width, rect.x + 10 + (index % 2) * (width + 8))
-            y += ((min(8, len(values)) + 1) // 2) * 25
+            values = self._parameter_options(vm, number)
+            columns = 13 if number in {11, 22} else min(6, max(1, len(values)))
+            gap = 2
+            width = max(14, (rect.width - (columns - 1) * gap) // columns)
+            for index, (key, value) in enumerate(values):
+                column = index % columns
+                row = index // columns
+                self._add_button(
+                    surface, rect, f"param:{key}:{value}", _parameter_label(value),
+                    y + row * 16, True, width, rect.x + column * (width + gap),
+                    font_size=8 if number in {11, 22} else 9, height=14,
+                )
+            y += ((len(values) + columns - 1) // columns) * 16
         number = int(modal.get("skill", {}).get("skill_number", 0) or 0)
         enabled = bool(self.selected_target) if modal.get("kind") == "target" else self._skill_ready(number)
         if modal.get("kind") == "target_card":
             enabled = bool(self.selected_target and self.selected_parameters.get("card"))
-        self._add_button(surface, rect, "confirm_skill", "確認使用", y, enabled)
-        self._add_button(surface, rect, "cancel_selection", "取消", y + 29, True)
+        button_width = (rect.width - 8) // 2
+        self._add_button(surface, rect, "confirm_skill", "確認使用", min(y, rect.bottom - 24), enabled, button_width, rect.x, height=22)
+        self._add_button(surface, rect, "cancel_selection", "取消", min(y, rect.bottom - 24), True, button_width, rect.x + button_width + 8, height=22)
 
     def _draw_parameter_modal(self, surface, vm):
-        overlay = self.pygame.Surface(surface.get_size(), self.pygame.SRCALPHA)
-        overlay.fill((0, 0, 0, 110))
-        surface.blit(overlay, (0, 0))
-        rect = self.pygame.Rect(260, 145, 760, 390)
-        draw_panel(surface, self.pygame, rect, self.theme, title="功能牌參數", accent=self.theme.gold)
-        skill = self.modal.get("skill", {})
-        target_note = f"目標：{self.selected_target}" if self.selected_target else ""
-        draw_wrapped_text(surface, self.pygame, f"#{skill.get('skill_number', '?')} {skill.get('name', '功能牌')}\n{target_note} {skill.get('effect_summary', '')}", self.pygame.Rect(rect.x + 18, rect.y + 42, rect.width - 36, 48), self.theme, 13, color=self.theme.cream)
-        values = self._parameter_options(vm, int(skill.get("skill_number", 0) or 0))
-        columns = 13 if int(skill.get("skill_number", 0) or 0) == 11 else 5
-        width = max(42, (rect.width - 36 - (columns - 1) * 4) // columns)
-        y = rect.y + 112
-        for index, (key, value) in enumerate(values):
-            x = rect.x + 18 + (index % columns) * (width + 4)
-            row = index // columns
-            self._add_button(surface, rect, f"param:{key}:{value}", _parameter_label(value), y + row * 28, True, width, x)
-        rows = (len(values) + columns - 1) // columns
-        confirm_y = min(rect.bottom - 60, y + rows * 28 + 8)
-        number = int(skill.get("skill_number", 0) or 0)
-        ready = self._skill_ready(number)
-        if number == 22:
-            ready = bool(self.selected_target and self.selected_parameters.get("card"))
-        self._add_button(surface, rect, "confirm_skill", "確認使用", confirm_y, ready, 120, rect.right - 260)
-        self._add_button(surface, rect, "cancel_selection", "取消", confirm_y, True, 120, rect.right - 130)
+        # Parameter controls are rendered by ``_draw_skill_controls`` in the
+        # lower-right operation anchor.  Keep this method as a harmless API
+        # shim for older preview callers; it must never create a central pane.
+        return None
 
     def _parameter_options(self, vm, number):
         window = vm.raw.get("skill_window") or {}

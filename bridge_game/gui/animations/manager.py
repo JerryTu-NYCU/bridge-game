@@ -38,6 +38,14 @@ class AnimationManager:
     def active_count(self):
         return len(self._active)
 
+    def active_in_group(self, group):
+        """Return active presentation items in one named lane/group."""
+        return sum(
+            1
+            for animation in self._groups.get(group, ())
+            if animation in self._active and not animation.finished and not animation.cancelled
+        )
+
     def set_mode(self, mode):
         self.settings = AnimationSettings(AnimationMode(mode), self.settings.fast_factor)
         if self.settings.mode == AnimationMode.OFF:

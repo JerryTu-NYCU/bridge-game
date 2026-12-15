@@ -7,7 +7,7 @@ from .easing import pulse
 
 
 class PulseAnimation(Animation):
-    def __init__(self, pygame_module, rect, color, *, duration=0.55, width=3):
+    def __init__(self, pygame_module, rect, color, *, duration=1.15, width=3):
         super().__init__(duration)
         self.pygame = pygame_module
         self.rect = self.pygame.Rect(rect)
@@ -26,12 +26,14 @@ class PulseAnimation(Animation):
 
 
 class NotificationAnimation(Animation):
-    def __init__(self, pygame_module, font, theme, text, *, duration=0.9):
+    def __init__(self, pygame_module, font, theme, text, *, duration=3.2, highlight_rect=None, y=84):
         super().__init__(duration)
         self.pygame = pygame_module
         self.font = font
         self.theme = theme
         self.text = str(text)
+        self.highlight_rect = pygame_module.Rect(highlight_rect) if highlight_rect is not None else None
+        self.y = int(y)
         self.alpha = 0
 
     def apply(self, progress):
@@ -40,8 +42,18 @@ class NotificationAnimation(Animation):
     def draw(self, surface):
         if self.alpha <= 0:
             return
+        if self.highlight_rect is not None:
+            overlay = self.pygame.Surface(surface.get_size(), self.pygame.SRCALPHA)
+            self.pygame.draw.rect(
+                overlay,
+                (*self.theme.gold, int(150 * (self.alpha / 255))),
+                self.highlight_rect,
+                width=2,
+                border_radius=16,
+            )
+            surface.blit(overlay, (0, 0))
         text = self.font.render(self.text, True, self.theme.cream)
         panel = self.pygame.Surface((text.get_width() + 28, text.get_height() + 16), self.pygame.SRCALPHA)
         panel.fill((*self.theme.panel, self.alpha))
         panel.blit(text, (14, 8))
-        surface.blit(panel, ((surface.get_width() - panel.get_width()) // 2, 84))
+        surface.blit(panel, ((surface.get_width() - panel.get_width()) // 2, self.y))

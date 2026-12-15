@@ -7,7 +7,12 @@ import threading
 
 from bridge_game.gui.network import GuiNetworkSession
 from bridge_game.network.server import GameServer, detect_lan_ipv4_addresses
-from bridge_game.testing.scenarios import configure_scenario
+from bridge_game.testing.scenarios import (
+    configure_custom_scenario,
+    configure_scenario,
+    run_external_assigned_bots,
+    run_external_scenario_bots,
+)
 from bridge_game.testing.simulation import run_external_bots
 
 
@@ -19,6 +24,8 @@ class SessionInfo:
     skills_enabled: bool
     owns_server: bool
     owns_bots: bool
+    practice_mode: str = ""
+    scenario_id: str | None = None
 
 
 class GuiGameSession:
@@ -39,6 +46,7 @@ class GuiGameSession:
         self._join_results = queue.Queue()
         self._join_cancel = threading.Event()
         self.connecting = False
+        self._practice_config = None
 
     @property
     def network(self):
@@ -112,11 +120,22 @@ class GuiGameSession:
         self.connecting = False
         self.close()
 
-    def start_practice(self, name, skills_enabled=False, seed=None, bot_delay=0.15, scenario=None):
+    def start_practice(
+        self,
+        name,
+        skills_enabled=False,
+        seed=None,
+        bot_delay=0.15,
+        scenario=None,
+        custom_assignments=None,
+        practice_mode=None,
+    ):
         self.close()
         setup = None
         if scenario:
             setup = lambda engine: configure_scenario(engine, scenario)
+        elif custom_assignments is not None:
+            setup = lambda engine: configure_custom_scenario(engine, custom_assignments)
         # A normal GUI practice session is not a test scenario, so an omitted
         # seed receives one random game seed.  When a caller supplies a seed,
         # the same value still makes the complete game reproducible.  Both the
@@ -134,18 +153,59 @@ class GuiGameSession:
         self.server = server
         self.client = GuiNetworkSession(host="127.0.0.1", port=server.port, name=name).connect()
         speed_delay = max(0.0, float(bot_delay))
-        self.bot_thread = threading.Thread(
-            target=run_external_bots,
-            kwargs={
+        if scenario:
+            bot_target = run_external_scenario_bots
+            bot_kwargs = {
+                "scenario_name": scenario,
+                "host": "127.0.0.1",
+                "port": server.port,
+                "seed": resolved_seed,
+                "timeout": None,
+                "action_delay": speed_delay,
+            }
+        elif custom_assignments is not None:
+            bot_target = run_external_assigned_bots
+            bot_kwargs = {
+                "assignments": custom_assignments,
+                "host": "127.0.0.1",
+                "port": server.port,
+                "seed": resolved_seed,
+                "timeout": None,
+                "action_delay": speed_delay,
+            }
+        else:
+            bot_target = run_external_bots
+            bot_kwargs = {
                 "host": "127.0.0.1", "port": server.port, "bot_count": 3,
                 "seed": resolved_seed, "action_delay": speed_delay, "timeout": None,
-            },
+            }
+        self.bot_thread = threading.Thread(
+            target=bot_target,
+            kwargs=bot_kwargs,
             name="bridge-game-practice-bots", daemon=True,
         )
         self.bot_thread.start()
-        self.info = SessionInfo("practice", "127.0.0.1", server.port, bool(skills_enabled), True, True)
+        self._practice_config = {
+            "name": name,
+            "skills_enabled": bool(skills_enabled),
+            "seed": seed,
+            "bot_delay": speed_delay,
+            "scenario": scenario,
+            "custom_assignments": custom_assignments,
+            "practice_mode": practice_mode or ("scenario" if scenario else "custom" if custom_assignments is not None else "skills" if skills_enabled else "normal"),
+        }
+        self.info = SessionInfo(
+            "practice", "127.0.0.1", server.port, bool(skills_enabled), True, True,
+            self._practice_config["practice_mode"], scenario,
+        )
         self._closed = False
         return self
+
+    def restart_practice(self):
+        """Restart the last trusted practice configuration with fresh resources."""
+        if not self._practice_config:
+            raise RuntimeError("No practice configuration is available")
+        return self.start_practice(**self._practice_config)
 
     def close(self):
         if self._closed and self.server is None and self.client is None:

@@ -6,7 +6,7 @@ import pygame
 import pytest
 
 from bridge_game.gui.app import _submit_gui_intent, build_argument_parser, create_scene
-from bridge_game.gui.actions import GuiActionController
+from bridge_game.gui.actions import GuiActionController, resume_deferred_gui_intent
 from bridge_game.gui.layout import HAND, adaptive_hand_rects
 from bridge_game.gui.preview import preview_view
 from bridge_game.gui.skill_schema import SKILL_SCHEMAS
@@ -133,6 +133,8 @@ def _run_mouse_tcp_game(skills_enabled=False, seed=None, animation_speed="normal
             for message in messages:
                 if message.get("message_type") == "EVENT":
                     scene.handle_server_event(message.get("payload") or {})
+                elif message.get("message_type") == "ACTION_RESULT":
+                    scene.handle_action_result(message.get("payload") or {})
             if session.last_error and scene.pending:
                 scene.pending = False
                 scene.selected_card = None
@@ -146,6 +148,10 @@ def _run_mouse_tcp_game(skills_enabled=False, seed=None, animation_speed="normal
                 rendered_view_key = view_key
             scene.draw(surface)
             scene.update_animations(0.016)
+            # The production loop resumes a confirmed normal card/bid intent
+            # only after the accepted SKIP_SKILL and the next authoritative
+            # PlayerView.  Keep this real-TCP mouse driver on that same path.
+            resume_deferred_gui_intent(session, controller, scene)
             if view.get("final_result") is not None:
                 break
             own = view.get("player_id") == view.get("current_player_id")
@@ -157,6 +163,8 @@ def _run_mouse_tcp_game(skills_enabled=False, seed=None, animation_speed="normal
             if own and key != submitted:
                 intent = None
                 if view.get("current_phase") == "skill_selection" and scene._skill_rects:
+                    scene.handle_mouse(scene._skill_rects[0].center, pressed=True)
+                    scene.draw(surface)
                     intent = scene.handle_mouse(scene._skill_rects[0].center, pressed=True)
                 elif view.get("current_phase") == "bidding" and "pass" in scene._control_buttons:
                     intent = scene.handle_mouse(scene._control_buttons["pass"].rect.center, pressed=True)
@@ -170,13 +178,34 @@ def _run_mouse_tcp_game(skills_enabled=False, seed=None, animation_speed="normal
                 elif skill_window.get("phase") in {"PRE_BIDDING", "BEFORE_BID", "POST_BIDDING", "BEFORE_PLAY"}:
                     if "skip_skill" in scene._control_buttons:
                         intent = scene.handle_mouse(scene._control_buttons["skip_skill"].rect.center, pressed=True)
+                    elif skill_window.get("phase") == "BEFORE_BID" and "pass" in scene._control_buttons:
+                        # BEFORE_BID presents the normal bid controls, not
+                        # the removed central skill-skip panel.  A normal
+                        # Pass still goes through the shared ordered
+                        # SKIP_SKILL -> latest View -> PASS coordinator.
+                        intent = scene.handle_mouse(scene._control_buttons["pass"].rect.center, pressed=True)
+                    elif skill_window.get("phase") == "BEFORE_PLAY" and scene._hand_rects:
+                        # Normal BEFORE_PLAY no longer exposes a central
+                        # skip panel.  Exercise the user-facing two-click
+                        # ordinary-card flow; submit_gui_intent sends the
+                        # authorized SKIP_SKILL first and the coordinator
+                        # resumes PLAY_CARD from the next View.
+                        legal = [
+                            index for index, card in enumerate(scene.view_model.own_cards)
+                            if scene._card_can_be_selected(card)
+                        ]
+                        if legal:
+                            index = legal[0]
+                            point = scene._hand_rects[index].center
+                            scene.handle_mouse(point, pressed=True)
+                            scene.draw(surface)
+                            intent = scene.handle_mouse(point, pressed=True)
                 elif view.get("current_phase") == "player_turn":
                     legal = [index for index, card in enumerate(scene.view_model.own_cards) if scene.view_model.card_is_legal(card)]
                     if legal:
                         scene.handle_mouse(scene._hand_rects[legal[0]].center, pressed=True)
                         scene.draw(surface)
-                        if "confirm_card" in scene._control_buttons:
-                            intent = scene.handle_mouse(scene._control_buttons["confirm_card"].rect.center, pressed=True)
+                        intent = scene.handle_mouse(scene._hand_draw_rects[legal[0]].center, pressed=True)
                 if intent is not None:
                     _submit_gui_intent(session, controller, scene, intent)
                     submitted = key

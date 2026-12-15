@@ -32,6 +32,10 @@ logger = logging.getLogger(__name__)
 
 class GameServer:
     MAX_PLAYERS = 4
+    # A remote lobby participant may identify itself only.  Practice/scenario
+    # configuration belongs to the trusted process that constructs the
+    # server; it is never a network option.
+    JOIN_ALLOWED_FIELDS = frozenset({"name"})
     PLAYER_LAYOUT = (
         ("P1", "North", "T0"),
         ("P2", "East", "T1"),
@@ -348,6 +352,18 @@ class GameServer:
                 make_message(
                     MessageType.JOIN_REJECTED,
                     {"error_code": "ALREADY_JOINED", "message": "Session already joined"},
+                ),
+            )
+            return
+        if set(payload) - self.JOIN_ALLOWED_FIELDS:
+            self._safe_send(
+                session,
+                make_message(
+                    MessageType.JOIN_REJECTED,
+                    {
+                        "error_code": "UNSUPPORTED_JOIN_OPTIONS",
+                        "message": "Only player name is accepted when joining a room",
+                    },
                 ),
             )
             return

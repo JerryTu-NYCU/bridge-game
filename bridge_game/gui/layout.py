@@ -1,4 +1,9 @@
-"""Logical-coordinate layout and window-to-canvas conversion."""
+"""Logical-coordinate layout and window-to-canvas conversion.
+
+The table scene deliberately gets all of its geometry from this module.  The
+GUI may draw a different visual skin later, but hit testing, animation targets
+and painting must continue to share the same logical rectangles.
+"""
 
 from dataclasses import dataclass
 
@@ -47,14 +52,62 @@ class Viewport:
         )
 
 
-TOPBAR = (24, 18, 1232, 58)
-TABLE = (242, 92, 796, 330)
-HAND = (24, 438, 796, 122)
-SKILLS = (24, 570, 796, 132)
-SIDE_INFO = (1054, 92, 202, 610)
-# The narrow gap between the main board and the public-information column is
-# reserved for network controls.  It does not touch the hand or skill panels.
-ACTION_PANEL = (824, 438, 202, 264)
+# The felt is one logical tabletop.  These rectangles are anchors for text,
+# cards and hit testing; they are not permanent panel backgrounds.  Keeping
+# the names public preserves the Phase 8A helper API while the renderer now
+# paints every game element directly on the same tabletop.
+TOPBAR = (48, 28, 1184, 42)
+TABLE = (24, 20, 1232, 680)
+HAND = (112, 535, 824, 122)
+SKILLS = (960, 535, 280, 160)
+SIDE_INFO = (964, 86, 272, 120)
+# A compact, client-private query result anchor.  It is deliberately outside
+# the central trick cross and above the right-side player anchor; it is a
+# status/detail affordance, not a permanent operation panel.
+PRIVATE_QUERY_STATUS = (964, 240, 272, 78)
+# Compact operation anchor.  It is an invisible geometry region: the scene
+# paints text and individual buttons directly on the felt, never a wrapper
+# panel.  It sits below the right player identity and above held skills.
+OPERATION = (1020, 398, 220, 132)
+# Kept as a public compatibility name for layout consumers; it no longer
+# describes a drawable central panel.
+ACTION_PANEL = OPERATION
+
+
+@dataclass(frozen=True)
+class TableLayout:
+    """All logical regions belonging to one overhead table.
+
+    Rectangles are tuples instead of pygame.Rect instances so this module is
+    usable by headless tests and remains independent of Pygame.
+    """
+
+    topbar: tuple = TOPBAR
+    table: tuple = TABLE
+    hand: tuple = HAND
+    skills: tuple = SKILLS
+    public_info: tuple = SIDE_INFO
+    private_query: tuple = PRIVATE_QUERY_STATUS
+    operation: tuple = OPERATION
+    action: tuple = OPERATION
+
+    def player_panels(self):
+        return player_panel_rects(self.table)
+
+    def trick_cards(self):
+        return trick_card_rects(self.table)
+
+    def trick_piles(self):
+        return trick_pile_rects(self.table)
+
+    def floating(self, kind="action"):
+        return floating_panel_rect(kind)
+
+    def operation_rect(self):
+        return self.operation
+
+
+DEFAULT_LAYOUT = TableLayout()
 
 
 def adaptive_hand_rects(hand_rect=HAND, count=0, card_size=(68, 78)):
@@ -96,15 +149,19 @@ def player_panel_rects(table_rect=TABLE):
     x, y, width, height = table_rect
     center_x = x + width // 2
     center_y = y + height // 2
-    panel_width = min(260, width // 3)
-    panel_height = 58
-    side_width = min(190, width // 4)
-    side_height = 70
+    panel_width = min(300, width // 3)
+    panel_height = 54
+    side_width = min(210, width // 5)
+    side_height = 58
+    # The bottom identity line sits above the hand anchors.  It is deliberately
+    # not attached to the bottom edge of the felt, because the hand and skill
+    # cards share that same felt area rather than living in a lower panel.
+    bottom_offset = min(442, max(250, height - 220))
     return {
-        "top": (center_x - panel_width // 2, y + 10, panel_width, panel_height),
+        "top": (center_x - panel_width // 2, y + 42, panel_width, panel_height),
         "left": (x + 15, center_y - side_height // 2, side_width, side_height),
         "right": (x + width - 15 - side_width, center_y - side_height // 2, side_width, side_height),
-        "bottom": (center_x - panel_width // 2, y + height - panel_height - 6, panel_width, panel_height),
+        "bottom": (center_x - panel_width // 2, y + bottom_offset, panel_width, panel_height),
     }
 
 
@@ -119,4 +176,62 @@ def trick_card_rects(table_rect=TABLE, card_size=(54, 64)):
         "left": (center_x - 88, center_y - 32, card_width, card_height),
         "right": (center_x + 34, center_y - 32, card_width, card_height),
         "bottom": (center_x - card_width // 2, center_y + 34, card_width, card_height),
+    }
+
+
+def trick_pile_rects(table_rect=TABLE, pile_size=(76, 54)):
+    """Return the four player-owned won-trick pile anchors.
+
+    A pile is placed between its player's information panel and the central
+    cross.  It is an anchor, not a card-list rectangle; the renderer expands
+    a few stacked backs/faces around this point without changing hit testing.
+    """
+    x, y, width, height = table_rect
+    pile_width, pile_height = pile_size
+    center_x = x + width // 2
+    center_y = y + height // 2
+    panel = player_panel_rects(table_rect)
+    return {
+        # Keep each pile beside, rather than underneath, its information
+        # panel and the central cross.  The asymmetric offsets leave room for
+        # the four-card cross even at the compact 1280x720 canvas.
+        "top": (center_x - 190, panel["top"][1] + panel["top"][3] + 8, pile_width, pile_height),
+        "left": (panel["left"][0] + panel["left"][2] + 20, center_y + 28, pile_width, pile_height),
+        "right": (panel["right"][0] - pile_width - 20, center_y + 28, pile_width, pile_height),
+        # The bottom pile is beside the identity anchor, above the hand
+        # anchors and outside the central bottom card.
+        "bottom": (panel["bottom"][2] + panel["bottom"][0] + 20, panel["bottom"][1] + 4, pile_width, pile_height),
+    }
+
+
+def floating_panel_rect(kind="action"):
+    """Return a special-screen rectangle, not a normal action panel.
+
+    ``action`` remains an API alias for older callers, but normal table
+    controls use :attr:`TableLayout.operation` and never draw this rectangle.
+    """
+    return {
+        "action": OPERATION,
+        "bid": (382, 250, 516, 210),
+        "skill_selection": (196, 132, 888, 430),
+        "parameters": (260, 145, 760, 390),
+        "settlement": (278, 170, 724, 380),
+        "pile_detail": (164, 84, 952, 552),
+    }.get(kind, ACTION_PANEL)
+
+
+def table_region_rects(layout=DEFAULT_LAYOUT):
+    """Expose the main regions for collision and screenshot regression tests."""
+    return {
+        "topbar": layout.topbar,
+        "table": layout.table,
+        "hand": layout.hand,
+        "skills": layout.skills,
+        "public_info": layout.public_info,
+        "private_query": layout.private_query,
+        "operation": layout.operation,
+        "action": layout.action,
+        "player_panels": layout.player_panels(),
+        "trick_cards": layout.trick_cards(),
+        "trick_piles": layout.trick_piles(),
     }

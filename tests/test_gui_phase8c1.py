@@ -78,7 +78,13 @@ def _click_skill(scene, surface, number):
     for position, index in enumerate(scene._skill_indexes):
         cards = scene.view_model.skill_cards
         if index < len(cards) and int(cards[index].get("skill_number", -1)) == number:
-            intent = scene.handle_mouse(scene._skill_rects[position].center, pressed=True)
+            point = scene._skill_rects[position].center
+            scene.handle_mouse(point, pressed=True)
+            scene.draw(surface)
+            intent = scene.handle_mouse(point, pressed=True)
+            # The second click opens parameter/target controls locally.  Draw
+            # once more before querying those controls, matching the real
+            # Pygame frame boundary.
             scene.draw(surface)
             return intent
     raise AssertionError(f"skill {number:02d} was not rendered as an authorized card")
@@ -102,9 +108,13 @@ def _skill_use_intent(scene, surface, view, number):
         f"skill click produced no intent: pending={scene.pending}, "
         f"phase={view.get('current_phase')}, window={view.get('skill_window')}, "
         f"indexes={scene._skill_indexes}, rects={scene._skill_rects}, "
-        f"last_window={scene._last_action_window}, last_revision={scene._last_state_revision}"
+        f"last_window={scene._last_action_window}, last_revision={scene._last_state_revision}, "
+        f"pending_window={scene._pending_action_window}, pending_type={scene._pending_action_type}, "
+        f"ack={scene._action_acknowledged}"
     )
-    assert local["type"] == "SELECT_SKILL_CARD"
+    assert local["type"] in {"CONFIRM_SKILL", "OPEN_SKILL_PARAMETERS"}
+    if local["type"] == "CONFIRM_SKILL":
+        return local
     if number in {2, 3, 6, 9, 10, 12, 16, 20, 25}:
         target = scene.handle_mouse(_target_point(scene, view, number), pressed=True)
         assert target["type"] == "SELECT_TARGET"
@@ -173,9 +183,12 @@ def test_each_skill_uses_real_gui_mouse_path_and_tcp_action(skill_number):
         exchange_request_id = None
         used_accepted = False
         exchange_accepted = False
+        private_query_seen = False
         deadline = time.monotonic() + 25
         while time.monotonic() < deadline and not (
-            used_accepted and (skill_number != 5 or exchange_accepted)
+            used_accepted
+            and (skill_number != 5 or exchange_accepted)
+            and (skill_number != 11 or private_query_seen)
         ):
             messages = session.poll()
             view = session.latest_view
@@ -184,19 +197,20 @@ def test_each_skill_uses_real_gui_mouse_path_and_tcp_action(skill_number):
                 continue
             rendered_key = _draw_and_refresh(scene, surface, view, rendered_key)
             for message in messages:
+                if message.get("message_type") == MessageType.EVENT:
+                    event = message.get("payload") or {}
+                    scene.handle_server_event(event)
+                    if skill_number == 11 and event.get("event_type") == "SKILL_CARD_LOCATION_RESULT":
+                        private_query_seen = True
+                    continue
                 if message.get("message_type") != MessageType.ACTION_RESULT:
                     continue
                 payload = message.get("payload") or {}
                 request_id = payload.get("request_id")
+                scene.handle_action_result(payload)
                 if request_id == selection_request_id:
                     assert payload.get("accepted"), payload
                     selected = True
-                    # The ActionResult may arrive before the subsequent
-                    # authoritative PlayerView.  The production loop
-                    # remains pending until that view; the test proxy can
-                    # model the same safe transition once it has observed
-                    # the accepted selection and must not click twice.
-                    scene.pending = False
                 elif request_id == used_request_id:
                     assert payload.get("accepted"), payload
                     used_accepted = True
@@ -211,11 +225,14 @@ def test_each_skill_uses_real_gui_mouse_path_and_tcp_action(skill_number):
                     None,
                 )
                 assert position is not None
-                intent = scene.handle_mouse(scene._skill_rects[position].center, pressed=True)
+                point = scene._skill_rects[position].center
+                scene.handle_mouse(point, pressed=True)
+                scene.draw(surface)
+                intent = scene.handle_mouse(point, pressed=True)
                 action = controller.from_intent(intent, view)
                 selection_request_id = action.request_id
                 session.send_action(action)
-                scene.pending = True
+                scene.mark_action_pending(action.action_type, action.expected_action_window)
                 time.sleep(0.005)
                 continue
             # A server may publish the next PlayerView before the
@@ -226,18 +243,18 @@ def test_each_skill_uses_real_gui_mouse_path_and_tcp_action(skill_number):
                 continue
             window = view.get("skill_window") or {}
             if window.get("phase") == "SKILL_EXCHANGE" and "SUBMIT_SECRET_CHOICE" in view.get("skill_actions", ()):
+                if exchange_request_id is not None:
+                    time.sleep(0.005)
+                    continue
                 count = int(window.get("choice_count", 0))
                 for index in range(count):
                     scene.handle_mouse(scene._hand_rects[index].center, pressed=True)
                     scene.draw(surface)
                 intent = scene.handle_mouse(scene._control_buttons["confirm_exchange"].rect.center, pressed=True)
                 action = controller.from_intent(intent, view)
-                if exchange_request_id is not None:
-                    time.sleep(0.005)
-                    continue
                 exchange_request_id = action.request_id
                 session.send_action(action)
-                scene.pending = True
+                scene.mark_action_pending(action.action_type, action.expected_action_window)
                 exchange_submitted = True
                 time.sleep(0.005)
                 continue
@@ -246,25 +263,19 @@ def test_each_skill_uses_real_gui_mouse_path_and_tcp_action(skill_number):
                 for item in view.get("skill_hand", ())
                 if item.get("instance_id") in window.get("allowed_skill_ids", ())
             }:
-                # The acceptance proxy has already observed the selection
-                # acknowledgement.  It may be holding the old local latch if
-                # the acknowledgement and view were delivered in one poll;
-                # the real application clears it when the authoritative view
-                # key changes.
-                scene.pending = False
-                intent = _skill_use_intent(scene, surface, view, skill_number)
-                action = controller.from_intent(intent, view)
                 if used_request_id is not None:
                     time.sleep(0.005)
                     continue
+                intent = _skill_use_intent(scene, surface, view, skill_number)
+                action = controller.from_intent(intent, view)
                 used_request_id = action.request_id
                 session.send_action(action)
-                scene.pending = True
+                scene.mark_action_pending(action.action_type, action.expected_action_window)
                 used = True
                 continue
-                if used_request_id is not None and not (skill_number == 5 and used_accepted):
-                    time.sleep(0.008)
-                    continue
+            if used_request_id is not None and not (skill_number == 5 and used_accepted):
+                time.sleep(0.008)
+                continue
             # Keep the human proxy moving through unrelated windows and turns.
             if view.get("current_phase") == "bidding" and view.get("current_player_id") == view.get("player_id"):
                 action = controller.from_intent({"type": "PASS"}, view)
@@ -273,7 +284,7 @@ def test_each_skill_uses_real_gui_mouse_path_and_tcp_action(skill_number):
                     continue
                 request_id = action.request_id
                 session.send_action(action)
-                scene.pending = True
+                scene.mark_action_pending(action.action_type, action.expected_action_window)
             elif window.get("player_id") == view.get("player_id") and "SKIP_SKILL" in view.get("skill_actions", ()):
                 action = controller.from_intent({"type": "SKIP_SKILL"}, view)
                 if scene.pending:
@@ -281,23 +292,26 @@ def test_each_skill_uses_real_gui_mouse_path_and_tcp_action(skill_number):
                     continue
                 request_id = action.request_id
                 session.send_action(action)
-                scene.pending = True
+                scene.mark_action_pending(action.action_type, action.expected_action_window)
             elif view.get("current_phase") == "player_turn" and view.get("current_player_id") == view.get("player_id"):
                 legal = [index for index, card in enumerate(scene.view_model.own_cards) if scene.view_model.card_is_legal(card)]
                 if legal:
                     scene.handle_mouse(scene._hand_rects[legal[0]].center, pressed=True)
                     scene.draw(surface)
-                    intent = scene.handle_mouse(scene._control_buttons["confirm_card"].rect.center, pressed=True)
+                    intent = scene.handle_mouse(scene._hand_draw_rects[legal[0]].center, pressed=True)
                     action = controller.from_intent(intent, view)
                     if scene.pending:
                         time.sleep(0.005)
                         continue
                     request_id = action.request_id
                     session.send_action(action)
-                    scene.pending = True
+                    scene.mark_action_pending(action.action_type, action.expected_action_window)
             time.sleep(0.008)
         assert used and used_accepted, f"GUI skill {skill_number:02d} was not accepted over TCP"
         assert exchange_submitted or skill_number != 5
+        if skill_number == 11:
+            assert private_query_seen
+            assert scene._private_query_results
     finally:
         if session is not None:
             session.close()

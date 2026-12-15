@@ -5,6 +5,7 @@ four players surround one central trick, while only the local hand is shown.
 """
 
 from bridge_game.cli.table_renderer import center_text, display_width
+from bridge_game.skills.registry import skill_name_for_number
 
 
 ABSOLUTE_SEATS = ("north", "east", "south", "west")
@@ -238,7 +239,7 @@ class NetworkTableRenderer:
                 (index, card, "*" if self._card_key(card) in legal else "-")
                 for index, card in enumerate(cards, 1)
             ]
-            lines.append("手牌目前受眼花撩亂影響，依 Server 亂序顯示")
+            lines.append(f"手牌目前受{skill_name_for_number(9)}影響，依 Server 亂序顯示")
             lines.append(self._hand_row("亂序", items))
             return "\n".join(lines)
         for suit in SUIT_ORDER:
@@ -451,7 +452,7 @@ class NetworkTableRenderer:
                     f"由{self._name(view, payload.get('owner_player_id'))}生效{target}"
                 )
             elif event_type == "SKILL_SEAT_TEAM_SWAPPED":
-                text = "上書大人可真機靈：座位與隊伍已交換"
+                text = f"{skill_name_for_number(16)}：座位與隊伍已交換"
             elif event_type == "SKILL_SEATS_SWAPPED":
                 text = "乾坤大挪移：座位已交換，隊伍不變"
             elif event_type == "SKILL_DUEL_ESTABLISHED":
@@ -461,7 +462,7 @@ class NetworkTableRenderer:
                 )
             elif event_type == "SKILL_PREDICTION_HIT":
                 text = (
-                    f"傑傑傑生效：{self._name(view, payload.get('target_player_id'))} "
+                    f"{skill_name_for_number(22)}生效：{self._name(view, payload.get('target_player_id'))} "
                     "本墩失去贏墩資格"
                 )
             elif event_type == "SKILL_CARD_LOCATION_RESULT":
@@ -478,16 +479,16 @@ class NetworkTableRenderer:
                 text = "怪到積德：你的一張未使用功能牌被偷走"
             elif event_type == "SKILL_HAND_REVEALED":
                 text = (
-                    f"嘿嘿嘿：{self._name(view, payload.get('target_player_id'))} "
+                    f"{skill_name_for_number(6)}：{self._name(view, payload.get('target_player_id'))} "
                     "的部分手牌已公開"
                 )
             elif event_type == "SKILL_HAND_DISPLAY_SHUFFLED":
                 text = (
-                    f"眼花撩亂：{self._name(view, payload.get('target_player_id'))} "
+                    f"{skill_name_for_number(9)}：{self._name(view, payload.get('target_player_id'))} "
                     "的手牌顯示已亂序"
                 )
             elif event_type == "SKILL_HANDS_REDEALT":
-                text = "聽說你牌很好：尚未出手的普通手牌已重新洗牌"
+                text = f"{skill_name_for_number(4)}：尚未出手的普通手牌已重新洗牌"
             elif event_type == "SKILL_TRUMP_OVERRIDE_APPLIED":
                 text = (
                     f"我說的蒜：第 {payload.get('trick_number', '?')} 墩實際王牌改為 "

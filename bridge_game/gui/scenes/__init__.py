@@ -9,6 +9,8 @@ from bridge_game.gui.scenes.shell import (
     MainMenuScene,
     NetworkTableScene,
     PracticeSetupScene,
+    PracticeScenarioScene,
+    CustomPracticeScene,
     RulesScene,
     SceneManager,
     SettingsScene,
@@ -17,7 +19,7 @@ from bridge_game.gui.scenes.shell import (
 
 __all__ = [
     "TableScene", "SceneManager", "MainMenuScene", "HostRoomScene",
-    "JoinRoomScene", "LobbyScene", "PracticeSetupScene", "RulesScene",
+    "JoinRoomScene", "LobbyScene", "PracticeSetupScene", "PracticeScenarioScene", "CustomPracticeScene", "RulesScene",
     "ConnectingScene",
     "SkillGalleryScene", "SettingsScene", "NetworkTableScene",
     "GameResultScene", "DisconnectScene",

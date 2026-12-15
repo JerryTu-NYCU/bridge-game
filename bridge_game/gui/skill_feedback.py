@@ -1,5 +1,9 @@
 """Data-only mapping from authorized events to safe visual feedback."""
 
+import re
+
+from bridge_game.skills.registry import build_default_registry
+
 SKILL_CUES = {
     1: "Pass 標記",
     2: "強制牌提示",
@@ -28,6 +32,20 @@ SKILL_CUES = {
     25: "座位交換",
 }
 
+# Reviewable visual contract for all 25 definitions.  These values describe
+# presentation timing, not gameplay duration.  Continuous state is rendered
+# from PlayerView and therefore survives the short announcement animation.
+SKILL_FEEDBACK_SPECS = {
+    number: {
+        "activation_seconds": 1.8,
+        "effect_seconds": 1.15,
+        "notification_seconds": 3.8,
+        "persistent": number in {6, 7, 8, 9, 13, 14, 15, 19, 21},
+        "visibility": "public" if number <= 13 else "authorized-result",
+    }
+    for number in range(1, 26)
+}
+
 
 def safe_event_text(event):
     """Return a non-secret, human-readable notification for one authorized event.
@@ -40,6 +58,9 @@ def safe_event_text(event):
     event_type = event.get("event_type", "")
     payload = event.get("payload") or {}
     number = payload.get("skill_number")
+    if number is None:
+        match = re.fullmatch(r"skill_(\d{1,2})", str(payload.get("skill_id", "")))
+        number = int(match.group(1)) if match else None
     try:
         cue = SKILL_CUES.get(int(number)) if number is not None else None
     except (TypeError, ValueError):
@@ -67,7 +88,20 @@ def safe_event_text(event):
         "SKILL_HAND_REVEALED",
         "SKILL_HAND_DISPLAY_SHUFFLED",
         "SKILL_EXCHANGE_COMPLETED",
+        "SKILL_EFFECT_FAILED",
     }:
+        # A name is only read from an already authorized public/private event;
+        # secret deployment envelopes never enter this branch.  Activation
+        # events from the public cards carry skill_id, so the registry fills
+        # in the canonical player-facing name without duplicating definitions.
+        name = payload.get("skill_name")
+        if name is None and number is not None and event_type == "SKILL_ACTIVATED":
+            try:
+                name = build_default_registry().by_number(number).name
+            except (KeyError, TypeError, ValueError):
+                name = None
+        if name and cue:
+            return f"{name}：{cue}"
         return cue or "功能牌效果生效"
     if event_type == "SKILL_EFFECT_ENDED":
         return cue or "功能牌效果結束"

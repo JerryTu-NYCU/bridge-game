@@ -6,32 +6,42 @@ from bridge_game.skills.definition import SkillDefinition, SkillPhase
 
 
 _CARD_DATA = (
-    (1, "你休息一下", 4, "public", SkillPhase.BEFORE_BID, "next_bidder", {}, "next bid turn", "bidding ends"),
+    (1, "世界", 4, "public", SkillPhase.BEFORE_BID, "next_bidder", {}, "next bid turn", "bidding ends"),
     (2, "讓我看看你多大", 2, "public", SkillPhase.BEFORE_PLAY, "other_unplayed_player", {}, "before target play", "trick ends"),
     (3, "讓我看看你多小", 2, "public", SkillPhase.BEFORE_PLAY, "other_unplayed_player", {}, "before target play", "trick ends"),
-    (4, "聽說你牌很好", 5, "public", SkillPhase.BEFORE_PLAY, "none", {}, "immediately", "immediate"),
-    (5, "窩咬歡牌", 2, "public", SkillPhase.BEFORE_PLAY, "all_players", {"count": "integer 1..3"}, "after all secret choices", "trick ends"),
-    (6, "嘿嘿嘿", 2, "public", SkillPhase.BEFORE_PLAY, "other_player", {}, "immediately", "trick ends"),
+    (4, "天堂製造", 5, "public", SkillPhase.BEFORE_PLAY, "none", {}, "immediately", "immediate"),
+    (5, "ROOM", 2, "public", SkillPhase.BEFORE_PLAY, "all_players", {"count": "integer 1..3"}, "after all secret choices", "trick ends"),
+    (6, "六眼", 2, "public", SkillPhase.BEFORE_PLAY, "other_player", {}, "immediately", "trick ends"),
     (7, "脫椅子", 1, "public", SkillPhase.BEFORE_PLAY, "none", {}, "immediately", "round ends"),
     (8, "斤眩封", 1, "public", SkillPhase.BEFORE_PLAY, "two_enemy_players", {}, "immediately", "round ends"),
-    (9, "眼花撩亂", 1, "public", SkillPhase.BEFORE_PLAY, "other_player", {}, "before target display", "round ends"),
+    (9, "月讀", 1, "public", SkillPhase.BEFORE_PLAY, "other_player", {}, "before target display", "round ends"),
     (10, "怪到積德", 3, "public", SkillPhase.BEFORE_PLAY, "other_player", {}, "immediately", "immediate"),
     (11, "隱者之紫", 2, "public", SkillPhase.BEFORE_PLAY, "card_query", {"card": "card"}, "immediately", "immediate"),
     (12, "誅伏賜死", 3, "public", SkillPhase.BEFORE_PLAY, "other_unplayed_player", {}, "before trick resolve", "trick ends"),
     (13, "我想不到其他功能牌了", 2, "public", SkillPhase.POST_BIDDING, "none", {}, "contract established", "round settlement"),
     (14, "我說的蒜", 2, "trap", SkillPhase.BEFORE_PLAY, "trump_or_no_trump", {"trump": "suit or no_trump"}, "next trick start", "trick ends"),
     (15, "Flash", 1, "trap", SkillPhase.BEFORE_PLAY, "none", {}, "next trick start", "trick ends"),
-    (16, "上書大人可真機靈", 5, "trap", SkillPhase.BEFORE_PLAY, "other_enemy_player", {}, "next trick start", "round cleanup"),
+    (16, "尚書大人可真機靈", 5, "trap", SkillPhase.BEFORE_PLAY, "other_enemy_player", {}, "next trick start", "round cleanup"),
     (17, "光碟 DISC", 3, "trap", SkillPhase.BEFORE_PLAY, "none", {}, "next eligible skill", "round cleanup"),
     (18, "預言家", 3, "trap", SkillPhase.PRE_BIDDING, "contract_prediction", {"level": "integer 1..7", "strain": "strain"}, "bidding ends", "bidding attempt ends"),
     (19, "換我了啦", 2, "trap", SkillPhase.BEFORE_PLAY, "none", {}, "after another player wins two tricks", "round ends"),
     (20, "敗者食塵", 2, "trap", SkillPhase.BEFORE_PLAY, "other_unplayed_player", {}, "after target first play", "trick ends"),
     (21, "別天神", 3, "trap", SkillPhase.BEFORE_PLAY, "lead_suit", {"suit": "suit"}, "next trick lead", "trick ends"),
-    (22, "傑傑傑", 2, "trap", SkillPhase.BEFORE_PLAY, "other_player_and_card", {"player_id": "player", "card": "card"}, "target final card", "trick ends"),
+    (22, "黃金體驗鎮魂曲", 2, "trap", SkillPhase.BEFORE_PLAY, "other_player_and_card", {"player_id": "player", "card": "card"}, "target final card", "trick ends"),
     (23, "偶偶偶", 2, "trap", SkillPhase.BEFORE_PLAY, "none", {}, "trick end", "trick ends"),
     (24, "奇奇奇", 2, "trap", SkillPhase.BEFORE_PLAY, "none", {}, "trick end", "trick ends"),
     (25, "乾坤大挪移", 4, "trap", SkillPhase.BEFORE_PLAY, "other_player", {}, "next trick start", "round cleanup"),
 )
+
+_SKILL_DISPLAY_NAMES = MappingProxyType({row[0]: row[1] for row in _CARD_DATA})
+
+
+def skill_name_for_number(skill_number, fallback="功能牌"):
+    """Return the one canonical player-visible name for a skill number."""
+    try:
+        return _SKILL_DISPLAY_NAMES.get(int(skill_number), fallback)
+    except (TypeError, ValueError):
+        return fallback
 
 _IMPLEMENTED_EFFECT_SUMMARIES = {
     1: "強制下一位正常叫牌玩家 Pass",

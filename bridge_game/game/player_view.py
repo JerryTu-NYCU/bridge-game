@@ -59,6 +59,10 @@ class PlayerView:
     private_skill_events: tuple = ()
     private_active_effects: tuple = ()
     private_trick_history: tuple = ()
+    # This boolean is the minimum authorized signal needed by clients to
+    # render already-completed trick piles face-up even when the history is
+    # currently empty.  It contains no card data or other player's permission.
+    private_history_access: bool = False
     pending_replay: dict | None = None
     public_hand_exposures: tuple = ()
     hand_display_shuffled: bool = False
@@ -109,6 +113,7 @@ class PlayerView:
             "private_skill_events": list(self.private_skill_events),
             "private_active_effects": list(self.private_active_effects),
             "private_trick_history": list(self.private_trick_history),
+            "private_history_access": self.private_history_access,
             "pending_replay": self.pending_replay,
             "public_hand_exposures": list(self.public_hand_exposures),
             "hand_display_shuffled": self.hand_display_shuffled,
@@ -213,7 +218,11 @@ def build_player_view(engine, player_id, include_events=False):
     legal_actions = ()
     legal_cards = ()
     if current_player is player:
-        if engine.phase.value == "bidding":
+        if engine.phase.value in {"bidding", "before_bid"}:
+            # BEFORE_BID is an authorized pre-action window.  The server still
+            # rejects BID/PASS until SKIP_SKILL or USE_SKILL completes it, but
+            # exposing the normal bid choices lets a GUI collect one intent
+            # and submit the two requests in order without guessing rules.
             legal_actions = ("BID", "PASS")
         elif engine.phase.value == "player_turn" and current_round is not None:
             legal_actions = (
@@ -444,6 +453,9 @@ def build_player_view(engine, player_id, include_events=False):
         private_skill_events=private_skill_events,
         private_active_effects=tuple(skill_view["private_active_effects"]),
         private_trick_history=private_trick_history,
+        private_history_access=bool(
+            engine.skills_enabled and engine.skill_engine.has_history_access(player_id)
+        ),
         pending_replay=(
             (
                 {"player_id": engine._pending_replay["player_id"], "hidden": True}

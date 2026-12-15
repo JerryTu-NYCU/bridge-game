@@ -98,7 +98,25 @@ class GuiViewModel:
     def is_my_turn(self):
         return self.raw.get("current_player_id") == self.raw.get("player_id")
 
+    @property
+    def history_access(self):
+        """Whether this authorized client may see completed trick faces."""
+        return bool(
+            self.raw.get("private_history_access")
+            or self.raw.get("private_trick_history")
+        )
+
+    @property
+    def private_skill_events(self):
+        """Private events carried by this authorized view, if any.
+
+        The normal TCP path delivers one-shot private events through the
+        existing EVENT channel.  Keeping this read-only projection available
+        also lets a renderer consume a serialized PlayerView that includes
+        authorized private history without inventing a second state source.
+        """
+        return tuple(self.raw.get("private_skill_events") or ())
+
 
 def _card_key(card):
     return (card.get("suit"), card.get("rank"))
-

@@ -6,7 +6,12 @@ import random
 import sys
 import threading
 
-from bridge_game.gui.actions import GuiActionController, GuiInputError, submit_gui_intent
+from bridge_game.gui.actions import (
+    GuiActionController,
+    GuiInputError,
+    resume_deferred_gui_intent,
+    submit_gui_intent,
+)
 from bridge_game.gui.assets import AssetManager
 from bridge_game.gui.asset_preview import render_asset_sheet
 from bridge_game.gui.layout import Viewport
@@ -394,18 +399,24 @@ def run_network(args):
             for message in messages:
                 if message.get("message_type") == MessageType.EVENT:
                     scene.handle_server_event(message.get("payload") or {})
+                elif message.get("message_type") == MessageType.ACTION_RESULT:
+                    scene.handle_action_result(message.get("payload") or {})
             if session.last_error and scene.pending:
                 # A rejection may be followed by a PlayerView with the same
                 # revision/window.  Clear only the local pending latch so the
                 # user can correct and retry; the server remains authoritative.
                 scene.pending = False
-                scene.selected_card = None
+                if hasattr(scene, "clear_selection"):
+                    scene.clear_selection()
+                else:
+                    scene.selected_card = None
             if session.latest_view is not None:
                 view_key = (session.latest_view.get("state_revision"), session.latest_view.get("action_window"))
                 if view_key != rendered_view_key:
                     scene.set_view(session.latest_view)
                     rendered_view_key = view_key
             scene.set_action_status(session.status)
+            resume_deferred_gui_intent(session, controller, scene)
             for event in pygame_module.event.get():
                 if event.type == pygame_module.QUIT:
                     running = False

@@ -58,7 +58,7 @@ def base_view():
         "legal_actions": ["PLAY_CARD"], "legal_cards": [_cards()[0], _cards()[3], _cards()[5]],
         "round_result": None, "final_result": None, "public_events": [{"event_type": "SKILL_EFFECT_RESOLVED", "payload": {"skill_name": "Flash"}}], "private_events": [],
         "skills_enabled": True, "skill_hand": [_skill(13), _skill(15), _skill(20)], "skill_candidates": [], "skill_selected_instance_id": None, "skill_reward": _skill(24), "skill_actions": [], "skill_window": None,
-        "public_skill_effects": [], "private_skill_events": [], "private_active_effects": [], "private_trick_history": [], "pending_replay": None, "public_hand_exposures": [], "hand_display_shuffled": False, "flash_active": False, "winner_eligible_player_ids": ["P1", "P2", "P3", "P4"],
+        "public_skill_effects": [], "private_skill_events": [], "private_active_effects": [], "private_trick_history": [], "private_history_access": False, "pending_replay": None, "public_hand_exposures": [], "hand_display_shuffled": False, "flash_active": False, "winner_eligible_player_ids": ["P1", "P2", "P3", "P4"],
     }
 
 
