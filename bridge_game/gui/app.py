@@ -1,7 +1,9 @@
 """Pygame application shell for Phase 8A previews."""
 
 import argparse
+import os
 from pathlib import Path
+import platform
 import random
 import sys
 import threading
@@ -15,6 +17,7 @@ from bridge_game.gui.actions import (
 from bridge_game.gui.assets import AssetManager
 from bridge_game.gui.asset_preview import render_asset_sheet
 from bridge_game.gui.layout import Viewport
+from bridge_game.gui.media import AudioManager, VideoPlayer
 from bridge_game.gui.network import GuiNetworkSession
 from bridge_game.gui.preview import PREVIEW_NAMES, preview_view
 from bridge_game.gui.scenes.table_scene import TableScene
@@ -95,7 +98,8 @@ def build_argument_parser():
 
 def create_scene(pygame_module, preview_name, window_size=LOGICAL_SIZE):
     fonts = FontBook(pygame_module)
-    theme = Theme(font_book=fonts, assets=AssetManager(pygame_module))
+    assets = AssetManager(pygame_module)
+    theme = Theme(font_book=fonts, assets=assets)
     scene = TableScene(pygame_module, theme, fonts)
     scene.set_view(preview_view(preview_name))
     viewport = Viewport(window_size)
@@ -110,6 +114,19 @@ def _draw_scaled(pygame_module, window, logical_surface, viewport):
     )
     scaled = pygame_module.transform.smoothscale(logical_surface, scaled_size)
     window.blit(scaled, (int(viewport.offset[0]), int(viewport.offset[1])))
+
+
+def _window_caption(title="來橋一下", fallback="Bridge Game"):
+    """Choose a safe native title while keeping the in-game Chinese logo."""
+    override = os.environ.get("BRIDGE_GAME_WINDOW_TITLE")
+    if override:
+        return override
+    release = platform.release().lower()
+    if os.environ.get("WSL_DISTRO_NAME") or "microsoft" in release:
+        # Some WSLg/window-manager combinations lack a CJK glyph for the
+        # native title bar even though Pygame renders the in-game logo fine.
+        return fallback
+    return title
 
 
 def render_frame(preview_name="normal", size=LOGICAL_SIZE, headless=True):
@@ -166,7 +183,7 @@ def run(args):
         print(f"Saved GUI preview: {output}")
         return 0
     window = pygame_module.display.set_mode(window_size, pygame_module.RESIZABLE)
-    pygame_module.display.set_caption("Bridge Game — Phase 8A Preview")
+    pygame_module.display.set_caption(_window_caption("來橋一下 · 預覽", "Bridge Game · Preview"))
     clock = pygame_module.time.Clock()
     running = True
     while running:
@@ -268,12 +285,20 @@ def run_application(args):
     window_size = (max(640, settings.window_width), max(360, settings.window_height))
     logical = pygame_module.Surface(LOGICAL_SIZE)
     fonts = FontBook(pygame_module)
-    theme = Theme(font_book=fonts, assets=AssetManager(pygame_module))
+    assets = AssetManager(pygame_module)
+    theme = Theme(font_book=fonts, assets=assets)
+    audio = AudioManager(pygame_module, assets)
+    audio.set_volumes(
+        music=settings.music_volume,
+        sfx=settings.sfx_volume,
+        muted=settings.muted,
+    )
     session = GuiGameSession()
     manager = None
     def make_table():
         table = TableScene(pygame_module, theme, fonts)
         table.set_animation_speed(settings.animation_speed)
+        table.set_audio(audio)
         return table
 
     context = {
@@ -283,6 +308,11 @@ def run_application(args):
         "last_view": None,
         "quit": lambda: setattr(manager, "closed", True),
         "table_factory": make_table,
+        "audio": audio,
+        "menu_video_factory": lambda: VideoPlayer(
+            pygame_module,
+            assets.path_for("background.menu.video"),
+        ),
     }
     manager = SceneManager(pygame_module, theme, fonts, context)
     manager.switch(MainMenuScene)
@@ -291,11 +321,11 @@ def run_application(args):
         output = Path(args.screenshot)
         output.parent.mkdir(parents=True, exist_ok=True)
         pygame_module.image.save(logical, output)
-        manager.cleanup(); pygame_module.quit()
+        manager.cleanup(); audio.shutdown(); pygame_module.quit()
         print(f"Saved GUI menu: {output}")
         return 0
     window = pygame_module.display.set_mode(window_size, pygame_module.RESIZABLE)
-    pygame_module.display.set_caption("Bridge Game")
+    pygame_module.display.set_caption(_window_caption())
     clock = pygame_module.time.Clock()
     viewport = Viewport(window_size)
     if hasattr(pygame_module.key, "start_text_input"):
@@ -323,6 +353,7 @@ def run_application(args):
         if hasattr(pygame_module.key, "stop_text_input"):
             pygame_module.key.stop_text_input()
         manager.cleanup()
+        audio.shutdown()
         pygame_module.quit()
     return 0
 
@@ -339,7 +370,11 @@ def run_network(args):
         pygame_module.key.start_text_input()
     window_size = (max(640, args.width), max(360, args.height))
     logical = pygame_module.Surface(LOGICAL_SIZE)
-    scene, _, viewport = create_scene(pygame_module, "normal", window_size)
+    scene, theme, viewport = create_scene(pygame_module, "normal", window_size)
+    assets = theme.assets
+    audio = AudioManager(pygame_module, assets)
+    audio.play_music("audio.music.table")
+    scene.set_audio(audio)
     scene.set_animation_speed(args.animation_speed)
     if args.animation_preview:
         scene.start_animation_preview(args.animation_preview)
@@ -386,7 +421,7 @@ def run_network(args):
         controller = GuiActionController()
         key_previews = preview_key_map(pygame_module)
         window = pygame_module.display.set_mode(window_size, pygame_module.RESIZABLE)
-        pygame_module.display.set_caption("Bridge Game — Phase 8B Network GUI")
+        pygame_module.display.set_caption(_window_caption())
         clock = pygame_module.time.Clock()
         running = True
         rendered_view_key = None
@@ -458,6 +493,7 @@ def run_network(args):
             bot_thread.join(timeout=1)
         if args.debug_controls and hasattr(pygame_module.key, "stop_text_input"):
             pygame_module.key.stop_text_input()
+        audio.shutdown()
         pygame_module.quit()
 
 

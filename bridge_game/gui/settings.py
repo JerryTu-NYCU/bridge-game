@@ -25,6 +25,9 @@ class GuiSettings:
     fullscreen: bool = False
     animation_speed: str = "normal"
     bot_speed: str = "normal"
+    music_volume: float = 0.32
+    sfx_volume: float = 0.55
+    muted: bool = False
     last_host: str = "127.0.0.1"
     last_port: int = 8765
 
@@ -45,6 +48,15 @@ class GuiSettings:
             data["animation_speed"] = "normal"
         if data.get("bot_speed") not in BOT_SPEEDS:
             data["bot_speed"] = "normal"
+        try:
+            data["music_volume"] = max(0.0, min(1.0, float(data.get("music_volume", 0.32))))
+        except (TypeError, ValueError):
+            data["music_volume"] = 0.32
+        try:
+            data["sfx_volume"] = max(0.0, min(1.0, float(data.get("sfx_volume", 0.55))))
+        except (TypeError, ValueError):
+            data["sfx_volume"] = 0.55
+        data["muted"] = bool(data.get("muted", False))
         data["last_host"] = str(data.get("last_host") or "127.0.0.1").strip()[:255]
         try:
             port = int(data.get("last_port", 8765))

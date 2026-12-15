@@ -3,4 +3,9 @@ packaging==26.3
 pluggy==1.6.0
 Pygments==2.21.0
 pygame==2.6.1
+# Optional media backend used for the animated main-menu MP4.  This package
+# carries a platform wheel with FFmpeg, so the GUI does not require a system
+# FFmpeg installation.  The GUI still keeps its static fallback if it is
+# unavailable (including minimal/headless installations).
+imageio-ffmpeg>=0.8.0,<1
 pytest==9.1.1

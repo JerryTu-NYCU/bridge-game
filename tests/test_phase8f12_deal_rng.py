@@ -200,7 +200,7 @@ def test_formal_main_menu_practice_entry_delivers_the_server_deal(monkeypatch, t
             session = sessions[0]
             if stage == 0:
                 time.sleep(0.2)  # let run_application draw the first button map
-                post(pygame.event.Event(pygame.MOUSEBUTTONDOWN, {"pos": (285, 392), "button": 1}))
+                post(pygame.event.Event(pygame.MOUSEBUTTONDOWN, {"pos": (285, 304), "button": 1}))
                 stage = 1
                 time.sleep(0.12)
             elif stage == 1:

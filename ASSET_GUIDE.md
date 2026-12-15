@@ -1,6 +1,6 @@
-# Bridge Game 美術資源指南（Phase 8F.1.9）
+# Bridge Game 美術資源指南（Phase 8F.2B–8F.3B、8F.2E–8F.2F）
 
-本階段建立的是可替換的資源介面與暫定程式繪製樣式，不是最終美術風格。遊戲規則、技能資料、牌面合法性及秘密資訊仍由既有 Server／PlayerView 提供；圖片檔名不會決定任何遊戲規則。新版全畫面牌桌使用同一份 `TableLayout` 幾何，素材不得把玩家資訊或未授權牌面烘焙進背景。
+本階段將使用者提供的《來橋一下》資源接入既有 presentation layer。遊戲規則、技能資料、牌面合法性及秘密資訊仍由既有 Server／PlayerView 提供；圖片檔名不會決定任何遊戲規則。全畫面牌桌使用同一份 `TableLayout` 幾何，素材不得把玩家資訊或未授權牌面烘焙進背景。缺少非必要資源時仍使用 vector 或靜態 fallback。
 
 ## 資源目錄
 
@@ -13,7 +13,7 @@ assets/
 │   └── table.png
 ├── cards/
 │   ├── playing/card_{rank}_{suit}.png
-│   ├── skills/skill_01.png ... skill_25.png
+│   ├── skill_faces/skill_01.png ... skill_25.png
 │   └── backs/{playing_back,skill_back}.png
 ├── frames/{ordinary_card,skill_card}.png
 ├── icons/{team_t0,team_t1,avatar.default, ...}.png
@@ -23,11 +23,11 @@ assets/
 └── audio/{music,sfx}/
 ```
 
-`manifest.json` 是資源名稱與檔案路徑的唯一呈現層對照表。程式透過 `bridge_game.gui.assets.AssetManager` 讀取，路徑以 manifest 所在位置為根，不依賴目前工作目錄。AssetManager 會快取原圖與指定尺寸版本；缺少或損壞檔案只記錄一次診斷，Renderer 會繼續使用程式繪製 fallback。
+`manifest.json` 是資源名稱與檔案路徑的唯一呈現層對照表。程式透過 `bridge_game.gui.assets.AssetManager` 讀取，路徑以 manifest 所在位置為根，不依賴目前工作目錄。AssetManager 會快取原圖與指定尺寸版本；缺少或損壞檔案只記錄一次診斷，Renderer 會繼續使用程式繪製 fallback。影片由 `VideoPlayer` 使用可選 `imageio-ffmpeg` wheel 逐幀播放，失敗時使用 `backgrounds/menu.png`。
 
 ## 卡牌規格
 
-目前邏輯畫布的普通手牌卡片約為 `70×88 px`（13 張會自適應重疊），中央牌約為 `54×64 px`，贏墩牌堆縮圖約為 `42×54 px`；三選一浮動卡會依視窗使用約 `270×236 px`。實際牌面素材建議使用 `512×640 px`、比例 `4:5`，並保留四周 8% 安全邊界。素材載入採等比例 contain，不會因視窗縮放拉伸圖案。
+目前邏輯畫布的普通手牌卡片約為 `70×88 px`（13 張會自適應重疊），中央牌約為 `54×64 px`，贏墩牌堆縮圖約為 `42×54 px`；三選一、圖鑑、指定情境及自訂分配都共用 4:5 直式功能牌幾何。實際牌面素材建議使用 `512×640 px`、比例 `4:5`，並保留四周 8% 安全邊界。素材載入採等比例 contain，不會因視窗縮放拉伸圖案。
 
 普通牌面可選兩種方式：
 
@@ -57,15 +57,21 @@ Flash 白牌由 Server 授權的隱藏牌資料與 Renderer 顯示狀態控制�
   --screenshot artifacts/phase8f19/layout-marked.png
 ```
 
+## 正式功能牌框架與牌背
+
+`cards/skill_faces/skill_01.png`–`skill_25.png` 是完整牌面參考；目前正式持有牌 Renderer 使用共用空白金／銀框與 Skill Registry 動態繪製名稱及星數，避免圖片文字與正式資料不一致。01–13 暫用金框、14–25 暫用銀框只屬於 presentation mapping。未授權技能資訊一律使用 `skill_back_neutral.png`，不得以金銀牌背洩漏秘密類別。
+
+Phase 8F.2E 的共用 `skill_card_rect()`／`fit_skill_card_rect()` 會讓實際繪製範圍與點擊範圍保持相同 4:5 比例；卡框以 contain 顯示，名稱由 Registry 動態換行，星星依卡片寬度縮放。Phase 8F.2F 的 `Button` 分為 `decorative`、`standard`、`compact` 三種 style；只有大型主選單按鈕使用 nine-slice 素材，小型控制項使用向量背景與獨立文字安全區，避免大型裝飾被縮小後遮住字，並保留透明圓角外側。牌桌右上角資訊也依實際卡片底部與字型行高安排，不在固定同一座標堆疊文字。
+
 ## 功能牌插圖
 
 使用者只需放入：
 
 ```text
-assets/cards/skills/skill_01.png
-assets/cards/skills/skill_02.png
+assets/cards/skill_faces/skill_01.png
+assets/cards/skill_faces/skill_02.png
 ...
-assets/cards/skills/skill_25.png
+assets/cards/skill_faces/skill_25.png
 ```
 
 建議每張插圖 `384×384 px`、`1:1`、PNG、透明背景；主體放在中央 80% 安全區。插圖只佔共用功能牌模板的獨立插圖區，卡名、編號、強度、效果、使用時機與合法狀態仍由程式顯示。第 13 號三張實體卡共用 `skill_13.png`，instance ID 仍由遊戲資料分開管理。
@@ -99,4 +105,4 @@ AssetManager 不使用目前工作目錄；Windows 打包時應將 `assets/` 與
 
 ## 授權與交付
 
-目前沒有新增第三方圖片、音樂或音效。使用者提供正式素材時，請一併記錄來源、作者、授權條件及是否允許重新發布。Phase 8F.2 再確認正式 Logo、背景、卡牌插圖與整體美術方向；Phase 8F.3 才處理正式音效與背景音樂。本階段只使用既有 vector／Tween fallback，不開始正式美術素材製作。
+本階段使用者提供的 AI 生成背景、程式／合成卡牌與音訊，來源及未來重新發布條件以 `art_import_v2/README.md` 為準；沒有自行下載動漫或第三方錄音。技能專屬影片、技能音效與角色語音仍待使用者提供並確認授權。正式音效與背景音樂已由 `AudioManager` 接入，缺少音訊裝置時仍使用安全 fallback。

@@ -1,0 +1,202 @@
+{
+  "logo": "logo.png",
+  "menu_still": "backgrounds/menu.png",
+  "menu_loop": "backgrounds/menu_loop.mp4",
+  "table": "backgrounds/table.png",
+  "skill_frames": {
+    "gold": "frames/skill_card_gold.png",
+    "silver": "frames/skill_card_silver.png",
+    "neutral": "frames/skill_card_neutral.png"
+  },
+  "skill_backs": {
+    "gold": "cards/backs/skill_back_gold.png",
+    "silver": "cards/backs/skill_back_silver.png",
+    "neutral": "cards/backs/skill_back_neutral.png"
+  },
+  "skill_cards": [
+    {
+      "id": 1,
+      "name": "世界",
+      "strength": 4,
+      "suggested_style": "gold",
+      "face": "cards/skill_faces/skill_01.png"
+    },
+    {
+      "id": 2,
+      "name": "讓我看看你多大",
+      "strength": 2,
+      "suggested_style": "gold",
+      "face": "cards/skill_faces/skill_02.png"
+    },
+    {
+      "id": 3,
+      "name": "讓我看看你多小",
+      "strength": 2,
+      "suggested_style": "gold",
+      "face": "cards/skill_faces/skill_03.png"
+    },
+    {
+      "id": 4,
+      "name": "天堂製造",
+      "strength": 5,
+      "suggested_style": "gold",
+      "face": "cards/skill_faces/skill_04.png"
+    },
+    {
+      "id": 5,
+      "name": "ROOM",
+      "strength": 2,
+      "suggested_style": "gold",
+      "face": "cards/skill_faces/skill_05.png"
+    },
+    {
+      "id": 6,
+      "name": "六眼",
+      "strength": 2,
+      "suggested_style": "gold",
+      "face": "cards/skill_faces/skill_06.png"
+    },
+    {
+      "id": 7,
+      "name": "脫椅子",
+      "strength": 1,
+      "suggested_style": "gold",
+      "face": "cards/skill_faces/skill_07.png"
+    },
+    {
+      "id": 8,
+      "name": "斤眩封",
+      "strength": 1,
+      "suggested_style": "gold",
+      "face": "cards/skill_faces/skill_08.png"
+    },
+    {
+      "id": 9,
+      "name": "月讀",
+      "strength": 1,
+      "suggested_style": "gold",
+      "face": "cards/skill_faces/skill_09.png"
+    },
+    {
+      "id": 10,
+      "name": "怪到積德",
+      "strength": 3,
+      "suggested_style": "gold",
+      "face": "cards/skill_faces/skill_10.png"
+    },
+    {
+      "id": 11,
+      "name": "隱者之紫",
+      "strength": 2,
+      "suggested_style": "gold",
+      "face": "cards/skill_faces/skill_11.png"
+    },
+    {
+      "id": 12,
+      "name": "誅伏賜死",
+      "strength": 3,
+      "suggested_style": "gold",
+      "face": "cards/skill_faces/skill_12.png"
+    },
+    {
+      "id": 13,
+      "name": "我想不到其他功能牌了",
+      "strength": 2,
+      "suggested_style": "gold",
+      "face": "cards/skill_faces/skill_13.png"
+    },
+    {
+      "id": 14,
+      "name": "我說的蒜",
+      "strength": 2,
+      "suggested_style": "silver",
+      "face": "cards/skill_faces/skill_14.png"
+    },
+    {
+      "id": 15,
+      "name": "Flash",
+      "strength": 1,
+      "suggested_style": "silver",
+      "face": "cards/skill_faces/skill_15.png"
+    },
+    {
+      "id": 16,
+      "name": "尚書大人可真機靈",
+      "strength": 5,
+      "suggested_style": "silver",
+      "face": "cards/skill_faces/skill_16.png"
+    },
+    {
+      "id": 17,
+      "name": "光碟 DISC",
+      "strength": 3,
+      "suggested_style": "silver",
+      "face": "cards/skill_faces/skill_17.png"
+    },
+    {
+      "id": 18,
+      "name": "預言家",
+      "strength": 3,
+      "suggested_style": "silver",
+      "face": "cards/skill_faces/skill_18.png"
+    },
+    {
+      "id": 19,
+      "name": "換我了啦",
+      "strength": 2,
+      "suggested_style": "silver",
+      "face": "cards/skill_faces/skill_19.png"
+    },
+    {
+      "id": 20,
+      "name": "敗者食塵",
+      "strength": 2,
+      "suggested_style": "silver",
+      "face": "cards/skill_faces/skill_20.png"
+    },
+    {
+      "id": 21,
+      "name": "別天神",
+      "strength": 3,
+      "suggested_style": "silver",
+      "face": "cards/skill_faces/skill_21.png"
+    },
+    {
+      "id": 22,
+      "name": "黃金體驗鎮魂曲",
+      "strength": 2,
+      "suggested_style": "silver",
+      "face": "cards/skill_faces/skill_22.png"
+    },
+    {
+      "id": 23,
+      "name": "偶偶偶",
+      "strength": 2,
+      "suggested_style": "silver",
+      "face": "cards/skill_faces/skill_23.png"
+    },
+    {
+      "id": 24,
+      "name": "奇奇奇",
+      "strength": 2,
+      "suggested_style": "silver",
+      "face": "cards/skill_faces/skill_24.png"
+    },
+    {
+      "id": 25,
+      "name": "乾坤大挪移",
+      "strength": 4,
+      "suggested_style": "silver",
+      "face": "cards/skill_faces/skill_25.png"
+    }
+  ],
+  "music": {
+    "menu": "audio/music/menu_ambient.ogg",
+    "table": "audio/music/table_ambient.ogg"
+  },
+  "sfx": {
+    "button_click": "audio/sfx/button_click.wav",
+    "card_play": "audio/sfx/card_play.wav",
+    "trick_collect": "audio/sfx/trick_collect.wav"
+  }
+}

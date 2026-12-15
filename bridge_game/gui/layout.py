@@ -56,11 +56,11 @@ class Viewport:
 # cards and hit testing; they are not permanent panel backgrounds.  Keeping
 # the names public preserves the Phase 8A helper API while the renderer now
 # paints every game element directly on the same tabletop.
-TOPBAR = (48, 28, 1184, 42)
+TOPBAR = (48, 24, 1168, 116)
 TABLE = (24, 20, 1232, 680)
 HAND = (112, 535, 824, 122)
-SKILLS = (960, 535, 280, 160)
-SIDE_INFO = (964, 86, 272, 120)
+SKILLS = (950, 535, 290, 160)
+SIDE_INFO = (872, 28, 240, 116)
 # A compact, client-private query result anchor.  It is deliberately outside
 # the central trick cross and above the right-side player anchor; it is a
 # status/detail affordance, not a permanent operation panel.
@@ -158,7 +158,10 @@ def player_panel_rects(table_rect=TABLE):
     # cards share that same felt area rather than living in a lower panel.
     bottom_offset = min(442, max(250, height - 220))
     return {
-        "top": (center_x - panel_width // 2, y + 42, panel_width, panel_height),
+        # Leave the top-left/right text anchors unobstructed.  This is still
+        # one centralized relative-table calculation, so seat changes do not
+        # change the identity-to-position mapping.
+        "top": (center_x - panel_width // 2, y + 130, panel_width, panel_height),
         "left": (x + 15, center_y - side_height // 2, side_width, side_height),
         "right": (x + width - 15 - side_width, center_y - side_height // 2, side_width, side_height),
         "bottom": (center_x - panel_width // 2, y + bottom_offset, panel_width, panel_height),

@@ -1,6 +1,6 @@
-# Bridge Game
+# 來橋一下
 
-目前版本是四人、兩隊、四輪的 Bridge-inspired 遊戲，保留既有 Bidding、合約、跟牌、13 墩與自訂計分規則。Phase 0–5.3、6A、6B、7A-1、7A-2、7B-1、7B-2、7C 與 7D 核心稽核已完成；目前 25/25 種正式功能牌皆有 Server handler：01–25（第 13 號有三張實體卡，共 27 張）。Phase 8A/8A.1、8B、8C、8C.1、8D、8E、8F.1 及 8F.1.1–8F.1.12 GUI 工作已完成；Phase 8G.1 及 8G.2–8G.3 已完成網路可行性、安全邊界、端點診斷與延遲回歸；Phase 8F.2、8F.3 尚未開始。
+目前版本是四人、兩隊、四輪的《來橋一下》Bridge-inspired 遊戲，保留既有 Bidding、合約、跟牌、13 墩與自訂計分規則。Phase 0–5.3、6A、6B、7A-1、7A-2、7B-1、7B-2、7C 與 7D 核心稽核已完成；目前 25/25 種正式功能牌皆有 Server handler：01–25（第 13 號有三張實體卡，共 27 張）。Phase 8A/8A.1、8B、8C、8C.1、8D、8E、8F.1 及 8F.1.1–8F.1.12 GUI 工作已完成；Phase 8G.1 及 8G.2–8G.3 已完成網路可行性、安全邊界、端點診斷與延遲回歸；Phase 8F.2B–8F.2D、8F.3A–8F.3B 正式美術、媒體、發牌與結算演出，以及 Phase 8F.2E、8F.2F GUI 排版修正已完成，尚未提供的技能專屬媒體除外。
 
 ## 環境與安裝
 
@@ -16,7 +16,7 @@ python3 -m venv .venv
 python3 -m pip install -r requirements.txt
 ```
 
-本專案遊戲與 TCP prototype 只使用 Python standard-library；Pygame 供 Phase 8A–8F.1.10 GUI 使用。Phase 8E 的主選單、LAN 房間、單人練習、圖鑑、規則頁與設定頁仍只是既有 TCP Client／Server 的 GUI 入口，不擁有遊戲規則。Phase 8F.1.5–8F.1.10 的全畫面無固定面板牌桌、贏墩牌堆及技能回饋仍是可替換的 presentation layer，缺少素材時仍使用 vector fallback。
+本專案遊戲與 TCP prototype 只使用 Python standard-library；Pygame 供 GUI 使用。正式媒體層使用可選的 `imageio-ffmpeg` wheel 逐幀播放主選單 MP4；缺少它或解碼失敗時仍使用靜態背景 fallback。Phase 8E 的主選單、LAN 房間、單人練習、圖鑑、規則頁與設定頁仍只是既有 TCP Client／Server 的 GUI 入口，不擁有遊戲規則。Phase 8F.1.5–8F.2F 的全畫面牌桌、贏墩牌堆及技能回饋仍是 presentation layer，缺少素材時仍使用 vector fallback。
 
 若 Linux 沒有中文字型，請安裝 Noto CJK（例如 Ubuntu 的 `fonts-noto-cjk`），或以 `BRIDGE_GAME_FONT=/path/to/font.ttf` 指定可顯示繁中的字型。GUI 會依序尋找環境變數、常見 CJK 字型及 DejaVu fallback。
 
@@ -441,7 +441,7 @@ git diff --check
 
 自訂練習可為 P1（真人）及 P2–P4（Bot）設定第一輪候選功能牌；13 號受 3 張實體卡限制，其餘技能各 1 張，Server 會驗證 `SkillPool` 守恆。牌桌 Escape 選單提供「重新開始目前情境」及「重新選擇測試情境」，會清理舊 TCP Client、Server、Bot、GUI Selection Controller、動畫及私人通知，再建立新 Session。固定 Seed 可重現同一場練習，留白則為該場產生新的隨機 Seed。
 
-完整情境清單、25 張技能的建議操作、組合情境及擴充方式見 [SCENARIO_GUIDE.md](SCENARIO_GUIDE.md)。本階段沒有新增規則、技能效果、遠端 scenario 注入、媒體播放或 Phase 8F.2 功能。
+完整情境清單、25 張技能的建議操作、組合情境及擴充方式見 [SCENARIO_GUIDE.md](SCENARIO_GUIDE.md)。指定情境入口仍不新增規則、技能效果或遠端 scenario 注入；正式美術與媒體整合另見 [MEDIA_GUIDE.md](MEDIA_GUIDE.md)。
 
 ### Phase 8F.1.12 牌桌操作區簡化
 
@@ -507,7 +507,7 @@ Phase 8G.1 驗收為完整 `464 passed、0 failed、0 skipped`；無技能與技
 - Phase 7C：已完成 12 誅伏賜死、22 黃金體驗鎮魂曲、25 乾坤大挪移；包含共用贏墩資格集合、特殊決鬥比較、20 重出後最終牌預測、16/25 activation sequence、輪末座位交換、PlayerView 與 TCP 情境測試。
 - Phase 7D：完成 25 張技能的規則、生命周期、資訊隔離、TCP 與守恆稽核。修正 12 在墩結束前過早回收、受信任情境的 REWARD 所有權，以及私人事件環形緩衝區在輪末漏送事件的問題；補充 82 個指定情境的完整 TCP 回歸與 7D regression tests。
 
-已知限制：沒有 reconnect、身份驗證、LAN discovery、觀戰或正式 AI 接管；Phase 8E 的持久化只限本機 GUI 偏好設定，沒有遊戲狀態保存。Phase 8F.1.5–8F.1.10 仍使用暫定 vector/table art，尚未提供正式 Logo、音效或安裝程式；可替換素材仍由 `assets/manifest.json` 指定，缺少時使用 vector fallback；跨電腦 LAN 仍未正式驗收。部分極複雜技能參數仍依授權 View 顯示的候選值操作；Bot 只用於開發測試。Flash 下 05 私人交換結果目前採「只通知送出／收到張數」的暫定規則；18 全員 Pass 預測仍採暫不允許的暫定規則；部分尚未確認的技能衝突順序仍集中保留為暫定規則。V4.1 其他尚未確認的規則仍維持待確認。
+已知限制：沒有 reconnect、身份驗證、LAN discovery、觀戰或正式 AI 接管；Phase 8E 的持久化只限本機 GUI 偏好設定，沒有遊戲狀態保存。跨電腦 LAN 仍未正式驗收。`imageio-ffmpeg` 是可選的影片播放依賴，缺少時主選單使用 `menu.png`；音訊裝置初始化失敗時遊戲仍可遊玩。Phase 8F.2B–8F.2D、8F.3A–8F.3B 已整合目前提供的正式美術、主選單影片、音樂、基礎音效、發牌及結算演出，Phase 8F.2E 已完成正式素材版面與規則頁修正；尚未整合 25 種技能專屬動漫影片、角色語音或專屬技能音效，技能仍使用既有程式繪製效果。部分極複雜技能參數仍依授權 View 顯示的候選值操作；Bot 只用於開發測試。Flash 下 05 私人交換結果目前採「只通知送出／收到張數」的暫定規則；18 全員 Pass 預測仍採暫不允許的暫定規則；部分尚未確認的技能衝突順序仍集中保留為暫定規則。V4.1 其他尚未確認的規則仍維持待確認。
 
 ## Phase 8F.1.3–8F.1.4 GUI 操作修正
 
@@ -559,6 +559,47 @@ Phase 8F.1.10 的驗收素材位於 `artifacts/phase8f110/`，各檔案標示為
 ./.venv/bin/python -m bridge_game.gui --demo --skills --scenario scenario_11 --name Human --animation-speed off
 ```
 
+## Phase 8F.2B–8F.2D、8F.3A–8F.3B 正式美術與媒體
+
+正式遊戲名稱為「來橋一下」，但 Python package 仍維持 `bridge_game`。正式素材已由 `art_import_v2/assets/` 匯入專案自己的 `assets/`，執行時只讀 `assets/manifest.json`，不依賴匯入目錄或絕對路徑。主選單使用正式 Logo、石拱橋靜態／動態背景及四態按鈕；牌桌使用正式 felt 背景、52 張普通牌、牌背、金銀／中性功能牌框、頭像、隊伍圖示與勝負素材。
+
+```bash
+# 正式主選單；有 imageio-ffmpeg 時播放 menu_loop.mp4，否則自動使用 menu.png
+./.venv/bin/python -m bridge_game.gui
+
+# 一真人加三 Bot 的正式 TCP GUI
+./.venv/bin/python -m bridge_game.gui --demo --skills --name Alice --seed 42 --animation-speed normal
+
+# 不播放視覺動畫但保留正式遊戲狀態與操作
+./.venv/bin/python -m bridge_game.gui --demo --skills --name Alice --seed 42 --animation-speed off
+
+# 資產預覽
+SDL_VIDEODRIVER=dummy ./.venv/bin/python -m bridge_game.gui --asset-preview skills --headless --screenshot artifacts/phase8f2_media/skills.png
+```
+
+主選單 MP4 由 `VideoPlayer` 在 Pygame 主迴圈以逐幀、受控時鐘解碼，不建立無限 frame cache、不阻塞 TCP；離開 Scene 時釋放 decoder。`imageio-ffmpeg` wheel 內含可攜式 FFmpeg，因此不要求系統安裝 FFmpeg。若依賴、檔案或解碼器不可用，`AssetManager`／`VideoPlayer` 會安全回退到 `assets/backgrounds/menu.png`。
+
+發牌動畫由既有 `TableScene`、`TableLayout`、`CardMotion` 和授權 `PLAYER_VIEW`／Server deal event 驅動，不播放 `art_import_v2/previews/deal_preview.mp4`。依本機玩家相對座位順時針從中央牌背發向四方；動畫速度保留 `normal`、`fast`、`off`，同一發牌事件以 round／event identity 去重，不會改變 Server 發牌、RNG、Action Window 或牌張守恆。正式勝負結算使用 Server `final_result` 與目前 Player ID 的 Team ID，並以勝利／失敗標題與粒子素材作非阻塞演出；平手維持中性文字結果。
+
+`AudioManager` 共用管理 menu/table OGG、按鈕／出牌／收牌 WAV、快取、音量、靜音、Scene 音樂去重與短時間 SFX 去重。設定頁可調整背景音樂、遊戲音效及靜音；角色語音保留內部音量欄位但尚未顯示無作用的控制項。25 種技能專屬影片、語音與技能音效不在本階段，待使用者提供素材後才整合。
+
+驗收素材位於 `artifacts/phase8f2_media/`；每張圖會標示或由報告區分實際 Pygame Renderer、headless Renderer 與資產預覽。`MEDIA_GUIDE.md` 記錄正式資源、fallback、媒體依賴、動畫速度、授權與未完成的技能媒體掛點。
+
+## Phase 8F.2E 正式美術版 GUI 排版修正
+
+正式功能牌素材為 512×640 的 4:5 直式卡面。`bridge_game/gui/widgets/skill_card.py`
+提供共用 `fit_skill_card_rect()`、`skill_card_rect()` 與文字排版流程；持有牌、三選一、圖鑑、詳細預覽、指定情境、自訂分配及公開獎勵均使用同一套比例、框架、名稱與星星 Renderer。卡框使用 contain，不再以 cover 裁切角落；按鈕背景使用 nine-slice 保留正式裝飾邊角。
+
+牌桌左上角分行顯示輪次、墩次、合約、莊家、王牌、首引及隊伍分數；三選一卡牌避開上下玩家資訊。規則頁改為玩家導向繁體中文並支援內容捲動。WSL／WSLg 的原生視窗標題可使用 `Bridge Game` fallback，遊戲畫面仍保留正式中文 Logo。驗收截圖位於 `artifacts/phase8f2e/`。
+
+Phase 8F.2E 新增的共用卡片、按鈕、圖鑑、指定情境、自訂分配、規則頁及牌桌資訊回歸測試，已與既有 TCP／GUI 測試合併通過 `488 passed、0 failed、0 skipped`；本階段沒有修改 GameEngine、SkillEngine、計分或 TCP protocol。
+
+## Phase 8F.2F GUI 細節排版修正
+
+右上角公開獎勵與最近事件現在依獎勵牌實際底部及字型行高排列，最近事件只保留兩筆並以單行省略，避免與功能牌或遊戲選單重疊。叫牌區改用較大的 Compact Button，1–7、花色、NT、合約及確認／Pass 均在右下角直接排列；Compact Button 使用獨立文字安全區，不會把單字數字誤截成省略號。叫牌規則、Server 驗證、Action API 與自動 SKIP 流程不變。
+
+共用 `Button` 提供 `decorative`、`standard`、`compact` 三種 presentation style：主選單使用正式裝飾素材，房間／設定／遊戲選單使用簡潔向量按鈕，叫牌及小型參數控制使用 Compact Button。裝飾素材只在大型按鈕使用，透明圓角外側不再繪製全尺寸黑色陰影；主選單房間操作與單人練習間距也已重新平衡。完整驗收為 `493 passed、0 failed、0 skipped`，截圖位於 `artifacts/phase8f2f/`。
+
 ## 執行測試
 
 ```bash
@@ -598,8 +639,8 @@ python3 -m pytest -q
 - `bridge_game/testing/bot_client.py`：沿用 `NetworkClient` 的開發用 Bot Client 與執行結果紀錄。
 - `bridge_game/testing/simulation.py`：三 Bot 外接模式、四 Bot 自動遊戲與多場 Stress Test CLI。
 - `bridge_game/testing/scenarios.py`：受信任的 Phase 6A/6B/7A-1/7A-2/7B-1 指定技能情境與真人加三 Bot 啟動工具。
-- `bridge_game/gui/`：Phase 8A–8D 牌桌、PlayerView adapter、滑鼠操作與動畫元件，Phase 8E 的 `SceneManager`／主選單／房間／Lobby／設定／圖鑑／規則／結果 Scene，以及 Phase 8F.1 的 `AssetManager`、asset preview 與可替換圖片掛點。
-- `assets/`：由 `manifest.json` 管理的 optional 背景、普通牌、功能牌、牌背、icon、avatar、effect、font 與 audio 資源目錄；目前可用 vector fallback，請依 `ASSET_GUIDE.md` 補入授權素材。
+- `bridge_game/gui/`：Phase 8A–8D 牌桌、PlayerView adapter、滑鼠操作與動畫元件，Phase 8E 的 `SceneManager`／主選單／房間／Lobby／設定／圖鑑／規則／結果 Scene，以及 Phase 8F.1–8F.3 的 AssetManager、VideoPlayer、AudioManager、正式素材掛點與 fallback。
+- `assets/`：由 `manifest.json` 管理的背景、普通牌、功能牌、牌背、按鈕、icon、avatar、effect、font 與 audio 資源目錄；缺少非必要素材時保留 vector／靜態 fallback。
 - `tests/`：核心規則、計分、Terminal 與 Game Engine 測試。
 
 `GameEngine` 不依賴 `input()`、`print()` 或 Terminal，可由程式直接提交 bid、Pass、play-card、座位交換與隊伍交換操作。外部玩家操作應使用 `handle_action(authenticated_player_id, ActionRequest)`；座位／隊伍交換仍是受信任的內部操作，不是 Client Action。`GameState` 是目前座位映射與隊伍成員的唯一真實來源；`Player.position` 是相容用的唯讀投影。`TerminalGame` 透過同一套 Action API 提交正常叫牌、Pass 與出牌。
@@ -647,9 +688,9 @@ WSL NAT 或 mirrored networking、Windows Firewall 及必要的管理員設定�
 自行確認，專案不會自動修改。完整操作及後續真人驗收清單見
 [`NETWORK_GUIDE.md`](NETWORK_GUIDE.md)。本階段保留 25 種技能、GUI 無面板牌桌、
 PlayerView 隱私隔離及既有 TCP protocol；未實作 Reconnect、房主轉移或公網部署。
-本次工作樹最新完整回歸為 `473 passed、0 failed、0 skipped`；另完成無技能及技能
+本次工作樹整合前完整回歸基準為 `473 passed、0 failed、0 skipped`；另完成無技能及技能
 四 Bot TCP Stress 各 10/10（各 40 輪、520 墩、0 timeout）。
 
 ## 開發規範
 
-請先閱讀 `AGENTS.md`。目前 Phase 4A LAN bind 準備、Phase 4B 開發用 Bot／Stress Test、Phase 4C Network Terminal 四方形牌桌、Phase 5 功能牌共用架構、Phase 6A–7D 技能效果、Phase 8A–8E GUI 應用程式入口、Phase 8F.1 可替換素材／視覺修正、Phase 8F.1.1–8F.1.4 操作及發牌修正、Phase 8F.1.5–8F.1.8 全畫面牌桌／贏墩牌堆／牌海翻面、Phase 8F.1.9 無固定面板牌桌／技能視覺回饋、Phase 8F.1.10 舊座標移除／正常行動自動跳過技能／隱者之紫私人結果、Phase 8F.1.11 正式主選單指定技能／自訂練習、Phase 8G.1–8G.3 網路安全邊界／端點診斷／私人網路操作準備已完成；真正跨電腦 LAN 實測、身份驗證、重連仍未完成。不可把 Bot 當成正式 AI 或 Reconnect，也不要開始 Phase 8F.2、8F.3 或 Phase 9。
+請先閱讀 `AGENTS.md`。目前 Phase 4A LAN bind 準備、Phase 4B 開發用 Bot／Stress Test、Phase 4C Network Terminal 四方形牌桌、Phase 5 功能牌共用架構、Phase 6A–7D 技能效果、Phase 8A–8E GUI 應用程式入口、Phase 8F.1–8F.2F GUI 與正式素材整合、Phase 8G.1–8G.3 網路安全邊界／端點診斷／私人網路操作準備已完成。真正跨電腦 LAN 實測、身份驗證、重連、Windows 打包仍未完成。不可把 Bot 當成正式 AI 或 Reconnect，也不要開始 Phase 9。

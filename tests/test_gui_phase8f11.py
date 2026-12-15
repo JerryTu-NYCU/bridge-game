@@ -79,7 +79,7 @@ def test_formal_menu_practice_reaches_skill_selection_and_submits_through_event_
             session = sessions[0]
             if session.client is None:
                 # Main menu -> Practice setup -> Start practice.
-                if not _post(_click((285, 392))):
+                if not _post(_click((285, 304))):
                     return
                 time.sleep(0.12)
                 if not _post(_click((640, 504))):

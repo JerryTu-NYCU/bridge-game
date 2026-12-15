@@ -60,6 +60,10 @@ class AssetManager:
         if key.startswith("skill:"):
             number = int(key.split(":", 1)[1])
             return (self.manifest.get("skill_cards") or {}).get(f"{number:02d}")
+        if key.startswith("audio.skill:"):
+            number = int(key.split(":", 1)[1])
+            pattern = (self.manifest.get("assets") or {}).get("audio.skill")
+            return pattern.format(skill_number=number) if pattern else None
         if key.startswith("playing:"):
             card = card or {}
             rank = _rank_name(card.get("rank"))
@@ -123,6 +127,11 @@ class AssetManager:
     def clear_cache(self):
         self._image_cache.clear()
 
+    def exists(self, key: str, *, skill_number: int | None = None, card: dict | None = None) -> bool:
+        """Return whether a registered resource exists without decoding it."""
+        path = self.path_for(key, skill_number=skill_number, card=card)
+        return bool(path and path.is_file())
+
     def cache_size(self):
         return len(self._image_cache)
 
@@ -137,11 +146,13 @@ def _rank_name(rank):
 
 
 def _scale_surface(pygame_module, image, size, fit):
-    """Scale without distortion; ``cover`` is useful for full-window art."""
+    """Scale without distortion; support cover, contain, and nine-slice UI art."""
     target_width, target_height = size
     source_width, source_height = image.get_size()
     if source_width <= 0 or source_height <= 0:
         return image
+    if fit == "nine_slice":
+        return _nine_slice(pygame_module, image, size)
     if fit == "cover":
         scale = max(target_width / source_width, target_height / source_height)
     else:
@@ -154,4 +165,42 @@ def _scale_surface(pygame_module, image, size, fit):
         return scaled.subsurface((left, top, target_width, target_height)).copy()
     result = pygame_module.Surface(size, pygame_module.SRCALPHA)
     result.blit(scaled, ((target_width - scaled.get_width()) // 2, (target_height - scaled.get_height()) // 2))
+    return result
+
+
+def _nine_slice(pygame_module, image, size, border=18):
+    """Resize a framed UI image while preserving its four decorative corners."""
+    target_width, target_height = size
+    source_width, source_height = image.get_size()
+    edge_x = min(border, max(1, source_width // 3), max(1, target_width // 3))
+    edge_y = min(border, max(1, source_height // 3), max(1, target_height // 3))
+    source_mid_width = max(1, source_width - edge_x * 2)
+    source_mid_height = max(1, source_height - edge_y * 2)
+    target_mid_width = max(1, target_width - edge_x * 2)
+    target_mid_height = max(1, target_height - edge_y * 2)
+    result = pygame_module.Surface(size, pygame_module.SRCALPHA)
+
+    def blit_part(source_rect, target_rect):
+        part = image.subsurface(source_rect)
+        if part.get_size() != target_rect.size:
+            part = pygame_module.transform.smoothscale(part, target_rect.size)
+        result.blit(part, target_rect)
+
+    left = edge_x
+    right = source_width - edge_x
+    top = edge_y
+    bottom = source_height - edge_y
+    target_left = edge_x
+    target_right = target_width - edge_x
+    target_top = edge_y
+    target_bottom = target_height - edge_y
+    blit_part((0, 0, edge_x, edge_y), pygame_module.Rect(0, 0, edge_x, edge_y))
+    blit_part((right, 0, edge_x, edge_y), pygame_module.Rect(target_right, 0, edge_x, edge_y))
+    blit_part((0, bottom, edge_x, edge_y), pygame_module.Rect(0, target_bottom, edge_x, edge_y))
+    blit_part((right, bottom, edge_x, edge_y), pygame_module.Rect(target_right, target_bottom, edge_x, edge_y))
+    blit_part((left, 0, source_mid_width, edge_y), pygame_module.Rect(target_left, 0, target_mid_width, edge_y))
+    blit_part((left, bottom, source_mid_width, edge_y), pygame_module.Rect(target_left, target_bottom, target_mid_width, edge_y))
+    blit_part((0, top, edge_x, source_mid_height), pygame_module.Rect(0, target_top, edge_x, target_mid_height))
+    blit_part((right, top, edge_x, source_mid_height), pygame_module.Rect(target_right, target_top, edge_x, target_mid_height))
+    blit_part((left, top, source_mid_width, source_mid_height), pygame_module.Rect(target_left, target_top, target_mid_width, target_mid_height))
     return result

@@ -3,13 +3,14 @@
 ## Project Goal
 
 This is a four-player, two-team, four-round bridge-inspired card game written
-in Python. The current playable target is a shared Terminal game. Future work
-may add skill cards, a free LAN multiplayer prototype, and a GUI, but those
-features are separate phases and must not be implemented prematurely.
+in Python. The project has a shared Terminal game, a server-authoritative TCP
+prototype, and a Pygame GUI. The current work is presentation-only integration
+of the user-provided 《來橋一下》 art/audio; game rules remain in the existing
+core and later packaging/deployment phases must not be implemented prematurely.
 
 ## Current Development Phase
 
-Phase 0, Phase 1A, Phase 1B, Phase 1C, Phase 2, Phase 3, Phase 4A, Phase 4B, Phase 4C, Phase 5, Phase 5.1, Phase 5.2, Phase 5.3, Phase 6A, Phase 6B, Phase 7A-1, Phase 7A-2, Phase 7B-1, Phase 7B-2, Phase 7C, Phase 7D, Phase 8A, Phase 8A.1, Phase 8B, Phase 8C, Phase 8C.1, Phase 8D, Phase 8E, Phase 8F.1, Phase 8F.1.1, Phase 8F.1.2, Phase 8F.1.3, Phase 8F.1.4, Phase 8F.1.5, Phase 8F.1.6, Phase 8F.1.7, Phase 8F.1.8, Phase 8F.1.9, Phase 8F.1.10, Phase 8F.1.11, Phase 8F.1.12, Phase 8G.1, and Phase 8G.2–8G.3 are implemented. Phase 8F.2, 8F.3, and later phases have not started:
+Phase 0, Phase 1A, Phase 1B, Phase 1C, Phase 2, Phase 3, Phase 4A, Phase 4B, Phase 4C, Phase 5, Phase 5.1, Phase 5.2, Phase 5.3, Phase 6A, Phase 6B, Phase 7A-1, Phase 7A-2, Phase 7B-1, Phase 7B-2, Phase 7C, Phase 7D, Phase 8A, Phase 8A.1, Phase 8B, Phase 8C, Phase 8C.1, Phase 8D, Phase 8E, Phase 8F.1, Phase 8F.1.1, Phase 8F.1.2, Phase 8F.1.3, Phase 8F.1.4, Phase 8F.1.5, Phase 8F.1.6, Phase 8F.1.7, Phase 8F.1.8, Phase 8F.1.9, Phase 8F.1.10, Phase 8F.1.11, Phase 8F.1.12, Phase 8G.1, Phase 8G.2–8G.3, Phase 8F.2B–8F.2D/8F.3A–8F.3B, Phase 8F.2E, and Phase 8F.2F are implemented. Phase 9 and later work have not started:
 
 - Phase 0: repository baseline, requirements/runtime check, and documentation.
 - Phase 1A: deal reset, 52-card integrity checks, injectable randomness, and
@@ -188,6 +189,22 @@ Phase 0, Phase 1A, Phase 1B, Phase 1C, Phase 2, Phase 3, Phase 4A, Phase 4B, Pha
   acknowledgements, and private-LAN/Tailscale/WSL operating guidance. TCP
   protocol and game rules remain unchanged; cross-computer reachability is not
   claimed as tested.
+- Phase 8F.2B–8F.2D/8F.3A–8F.3B: integrates the user-provided 《來橋一下》
+  Logo, menu/table/card/avatar/team/result art, optional imageio-ffmpeg menu
+  video with static fallback, AudioManager music/SFX, runtime four-way deal
+  animation, and server-authoritative result presentation. It does not add
+  skill-specific anime videos, voice, skill SFX, gameplay rules, or protocol
+  changes.
+- Phase 8F.2E: corrects the formal-art GUI presentation layer. Shared 4:5
+  skill-card geometry, contain rendering, nine-slice button backgrounds,
+  portrait selection/gallery/practice cards, readable topbar information,
+  WSL title fallback, and scrollable player-oriented rules are covered by
+  layout and renderer regression tests. No game rule or protocol changes.
+- Phase 8F.2F: fixes public-information flow layout, removes the full-size
+  black button shadow, adds reusable decorative/standard/compact Button
+  styles, enlarges readable bidding controls, rebalances main-menu spacing,
+  and removes out-of-phase central trick prompts. Added GUI renderer and
+  screenshot regression coverage; no game rule or protocol changes.
 
 Current boundaries:
 
@@ -201,10 +218,10 @@ Current boundaries:
   shell and the Phase 8F.1.5–8F.1.10 full-felt/pile/feedback presentation;
   it still never owns authoritative game state or game rules.
 - No LAN discovery, authentication, reconnect protocol, game-state persistence,
-  spectator mode, or Phase 8F.2/8F.3 polish is implemented. Phase 8E only
-  persists local presentation settings; Phase 8F.1.5–8F.1.9 still use
-  temporary vector/table art and do not add formal art/audio systems. Phase 8F.1
-  only adds optional art loading and presentation fallbacks. No system firewall,
+  spectator mode, or Phase 9 packaging is implemented. Phase 8E only persists
+  local presentation settings; the current Phase 8F.2B–8F.2D/8F.3A–8F.3B
+  integration is presentation-only and does not add formal game rules, skill
+  media, or protocol changes. No system firewall,
   WSL, router, or network
   configuration is changed by the project.
 - Bots are development/test tools only; they are not formal AI opponents and
@@ -347,8 +364,16 @@ API and per-player View; cross-computer LAN validation remains deferred.
 39. Phase 8G.2–8G.3: endpoint-labelled host/join flow, player-facing network
     diagnostics, cancellation cleanup, delayed-action identity handling, and
     private-network operating documentation (implemented; not committed).
-40. Phase 8F.2/8F.3: later visual polish and final-art/audio work (not started).
-41. Phase 9: packaging, cross-computer LAN playtest, balancing, and polish.
+40. Phase 8F.2B–8F.2D/8F.3A–8F.3B: official art/audio integration, optional
+    menu video fallback, four-way deal animation, base SFX, and result
+    presentation (implemented; not committed).
+41. Phase 8F.2E: formal-art GUI layout, shared skill-card/button rendering,
+  portrait selection/gallery/practice layout, readable rules, and renderer
+  regression coverage (implemented; not committed).
+42. Phase 8F.2F: public-information spacing, button style tiers, compact
+  bidding controls, transparent button silhouettes, menu spacing, and GUI
+  renderer regression coverage (implemented; not committed).
+43. Phase 9: packaging, cross-computer LAN playtest, balancing, and polish.
 
 Do not implement later phases prematurely. V4.1 rules marked as pending
 confirmation must remain pending; do not silently turn recommendations into

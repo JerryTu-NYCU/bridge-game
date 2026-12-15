@@ -1,0 +1,63 @@
+{
+  "menu": {
+    "static": "backgrounds/menu.png",
+    "loop": "backgrounds/menu_loop.mp4",
+    "loop_duration_seconds": 8,
+    "fps": 24,
+    "fallback": "static when video unavailable",
+    "audio": "audio/music/menu_ambient.ogg"
+  },
+  "result": {
+    "victory": {
+      "title": "effects/victory_title.png",
+      "overlay": "effects/victory_particles.png"
+    },
+    "defeat": {
+      "title": "effects/defeat_title.png",
+      "overlay": "effects/defeat_particles.png"
+    },
+    "suggested_keyframes": [
+      {
+        "t": 0,
+        "title_opacity": 0,
+        "title_scale": 0.94,
+        "overlay_opacity": 0
+      },
+      {
+        "t": 0.28,
+        "title_opacity": 1,
+        "title_scale": 1.03,
+        "overlay_opacity": 0.8
+      },
+      {
+        "t": 0.62,
+        "title_opacity": 1,
+        "title_scale": 1,
+        "overlay_opacity": 0.65
+      },
+      {
+        "t": 1.6,
+        "title_opacity": 1,
+        "title_scale": 1,
+        "overlay_opacity": 0.4
+      }
+    ],
+    "off": "show final title immediately; do not block game state"
+  },
+  "deal": {
+    "implementation": "runtime tween using existing playing_back and authorized PlayerView; preview not a runtime asset",
+    "trigger": "new authoritative deal / redeal; once per deal identity; do not trigger on unrelated revision",
+    "direction": "clockwise, relative to local viewer; follow authorized seat order",
+    "normal": {
+      "launch_interval_seconds": 0.026,
+      "flight_seconds": 0.235,
+      "target_duration_seconds": 1.7
+    },
+    "fast": {
+      "target_duration_seconds": 0.65
+    },
+    "off": "show authoritative final hand immediately",
+    "privacy": "face-down during travel; reveal only own authorized cards; Flash remains white; no opponent identities; no extra public history rights",
+    "preview": "previews/deal_preview.mp4"
+  }
+}
