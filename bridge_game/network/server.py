@@ -17,6 +17,10 @@ from bridge_game.network.framing import (
     FramingError,
     JsonLineFramer,
 )
+from bridge_game.network.diagnostics import (
+    detect_lan_ipv4_addresses,
+    detect_network_endpoints,
+)
 from bridge_game.network.protocol import (
     MessageType,
     ProtocolError,
@@ -154,12 +158,14 @@ class GameServer:
             f"  python3 -m bridge_game.network.client --host 127.0.0.1 --port {self.port} --name Alice",
         ]
         if self.host == "0.0.0.0":
-            addresses = detect_lan_ipv4_addresses()
-            if addresses:
-                lines.append("Possible LAN addresses (verify with your network setup):")
+            endpoints = detect_network_endpoints()
+            if endpoints:
+                lines.append("Possible private-network addresses (verify with your network setup):")
                 lines.extend(
-                    f"  python3 -m bridge_game.network.client --host {address} --port {self.port} --name Alice"
-                    for address in addresses
+                    f"  [{endpoint.label}] {endpoint.address}  |  "
+                    f"python3 -m bridge_game.network.client --host {endpoint.address} "
+                    f"--port {self.port} --name Alice"
+                    for endpoint in endpoints
                 )
             else:
                 lines.append("LAN address could not be determined; inspect the host network configuration.")
@@ -745,31 +751,6 @@ def build_argument_parser():
         help="Log connection and protocol diagnostics to stderr",
     )
     return parser
-
-
-def detect_lan_ipv4_addresses():
-    """Best-effort local IPv4 discovery for operator guidance only.
-
-    The result is advisory.  It does not enable discovery, open a firewall,
-    or guarantee that another computer can reach every returned address.
-    """
-    addresses = set()
-    try:
-        hostname = socket.gethostname()
-        _, _, host_addresses = socket.gethostbyname_ex(hostname)
-        addresses.update(host_addresses)
-    except OSError:
-        pass
-    try:
-        probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        try:
-            probe.connect(("8.8.8.8", 80))
-            addresses.add(probe.getsockname()[0])
-        finally:
-            probe.close()
-    except OSError:
-        pass
-    return tuple(sorted(address for address in addresses if address and not address.startswith("127.")))
 
 
 def main(argv=None):

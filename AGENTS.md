@@ -9,7 +9,7 @@ features are separate phases and must not be implemented prematurely.
 
 ## Current Development Phase
 
-Phase 0, Phase 1A, Phase 1B, Phase 1C, Phase 2, Phase 3, Phase 4A, Phase 4B, Phase 4C, Phase 5, Phase 5.1, Phase 5.2, Phase 5.3, Phase 6A, Phase 6B, Phase 7A-1, Phase 7A-2, Phase 7B-1, Phase 7B-2, Phase 7C, Phase 7D, Phase 8A, Phase 8A.1, Phase 8B, Phase 8C, Phase 8C.1, Phase 8D, Phase 8E, Phase 8F.1, Phase 8F.1.1, Phase 8F.1.2, Phase 8F.1.3, Phase 8F.1.4, Phase 8F.1.5, Phase 8F.1.6, Phase 8F.1.7, Phase 8F.1.8, Phase 8F.1.9, Phase 8F.1.10, Phase 8F.1.11, Phase 8F.1.12, and Phase 8G.1 are implemented. Phase 8F.2, 8F.3, and later phases have not started:
+Phase 0, Phase 1A, Phase 1B, Phase 1C, Phase 2, Phase 3, Phase 4A, Phase 4B, Phase 4C, Phase 5, Phase 5.1, Phase 5.2, Phase 5.3, Phase 6A, Phase 6B, Phase 7A-1, Phase 7A-2, Phase 7B-1, Phase 7B-2, Phase 7C, Phase 7D, Phase 8A, Phase 8A.1, Phase 8B, Phase 8C, Phase 8C.1, Phase 8D, Phase 8E, Phase 8F.1, Phase 8F.1.1, Phase 8F.1.2, Phase 8F.1.3, Phase 8F.1.4, Phase 8F.1.5, Phase 8F.1.6, Phase 8F.1.7, Phase 8F.1.8, Phase 8F.1.9, Phase 8F.1.10, Phase 8F.1.11, Phase 8F.1.12, Phase 8G.1, and Phase 8G.2–8G.3 are implemented. Phase 8F.2, 8F.3, and later phases have not started:
 
 - Phase 0: repository baseline, requirements/runtime check, and documentation.
 - Phase 1A: deal reset, 52-card integrity checks, injectable randomness, and
@@ -182,6 +182,12 @@ Phase 0, Phase 1A, Phase 1B, Phase 1C, Phase 2, Phase 3, Phase 4A, Phase 4B, Pha
   State Revision. Added real-TCP delayed-delivery and remote-initialization
   regression coverage; no game rule, skill effect, public exposure, firewall,
   WSL, or router configuration was changed.
+- Phase 8G.2–8G.3: adds advisory interface-labelled host addresses, IPv4/
+  hostname endpoint validation, player-facing DNS/timeout/refusal/closure
+  diagnostics, background join cancellation cleanup, request-aware delayed GUI
+  acknowledgements, and private-LAN/Tailscale/WSL operating guidance. TCP
+  protocol and game rules remain unchanged; cross-computer reachability is not
+  claimed as tested.
 
 Current boundaries:
 
@@ -338,8 +344,11 @@ API and per-player View; cross-computer LAN validation remains deferred.
 38. Phase 8G.1: cross-network feasibility, Tailscale/WSL analysis, trusted
     initialization boundary, and delayed TCP/GUI regression coverage
     (implemented; not committed).
-39. Phase 8F.2/8F.3: later visual polish and final-art/audio work (not started).
-40. Phase 9: packaging, cross-computer LAN playtest, balancing, and polish.
+39. Phase 8G.2–8G.3: endpoint-labelled host/join flow, player-facing network
+    diagnostics, cancellation cleanup, delayed-action identity handling, and
+    private-network operating documentation (implemented; not committed).
+40. Phase 8F.2/8F.3: later visual polish and final-art/audio work (not started).
+41. Phase 9: packaging, cross-computer LAN playtest, balancing, and polish.
 
 Do not implement later phases prematurely. V4.1 rules marked as pending
 confirmation must remain pending; do not silently turn recommendations into

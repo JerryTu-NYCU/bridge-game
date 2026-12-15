@@ -13,6 +13,11 @@ import uuid
 from bridge_game.game.actions import ActionRequest, ActionType
 from bridge_game.cli.network_renderer import NetworkTableRenderer
 from bridge_game.network.framing import FramingError, JsonLineFramer, send_json_line
+from bridge_game.network.diagnostics import (
+    NetworkConnectionError,
+    connection_error_for,
+    validate_host_port,
+)
 from bridge_game.network.protocol import MessageType, action_to_message
 
 
@@ -42,11 +47,14 @@ class NetworkClient:
 
     def connect(self, timeout=5):
         try:
+            self.host, self.port = validate_host_port(self.host, self.port)
+        except ValueError as error:
+            raise connection_error_for(error, self.host, self.port) from error
+        try:
             self.connection = socket.create_connection((self.host, self.port), timeout=timeout)
         except OSError as error:
-            raise ConnectionError(
-                f"Unable to connect to {self.host}:{self.port}: {error}"
-            ) from error
+            diagnostic = connection_error_for(error, self.host, self.port)
+            raise diagnostic from error
         self.connection.settimeout(None)
         self.running = True
         self._intentional_close = False
@@ -126,7 +134,12 @@ class NetworkClient:
                         pass
                 if not data:
                     self.running = False
-                    raise ConnectionError("Server closed the connection")
+                    raise NetworkConnectionError(
+                        "SERVER_CLOSED",
+                        "房主 Server 已關閉連線。",
+                        self.host,
+                        self.port,
+                    )
                 try:
                     messages = framer.feed(data)
                 except FramingError as error:

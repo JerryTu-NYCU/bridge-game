@@ -88,6 +88,7 @@ class TableScene:
         self._last_state_revision = None
         self._pending_action_type = None
         self._pending_action_window = None
+        self._pending_request_id = None
         self._action_acknowledged = False
         self.animations = AnimationManager()
         self._seen_visual_plays = set()
@@ -589,12 +590,14 @@ class TableScene:
         self.pending = False
         self._pending_action_type = None
         self._pending_action_window = None
+        self._pending_request_id = None
         self._action_acknowledged = False
 
-    def mark_action_pending(self, action_type=None, action_window=None):
+    def mark_action_pending(self, action_type=None, action_window=None, request_id=None):
         self.pending = True
         self._pending_action_type = action_type
         self._pending_action_window = action_window
+        self._pending_request_id = request_id
         self._action_acknowledged = False
         self.selection.mark_pending()
 
@@ -608,6 +611,16 @@ class TableScene:
         the next View advances the revision or window.
         """
         payload = payload or {}
+        request_id = payload.get("request_id")
+        if (
+            self.pending
+            and self._pending_request_id is not None
+            and request_id is not None
+            and request_id != self._pending_request_id
+        ):
+            # A delayed result for an older click must not clear or confirm the
+            # currently selected action.
+            return
         if payload.get("accepted"):
             if self._deferred_intent and self._pending_action_type == "SKIP_SKILL":
                 self._deferred_skip_acknowledged = True

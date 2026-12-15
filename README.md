@@ -1,6 +1,6 @@
 # Bridge Game
 
-目前版本是四人、兩隊、四輪的 Bridge-inspired 遊戲，保留既有 Bidding、合約、跟牌、13 墩與自訂計分規則。Phase 0–5.3、6A、6B、7A-1、7A-2、7B-1、7B-2、7C 與 7D 核心稽核已完成；目前 25/25 種正式功能牌皆有 Server handler：01–25（第 13 號有三張實體卡，共 27 張）。Phase 8A/8A.1、8B、8C、8C.1、8D、8E、8F.1 及 8F.1.1–8F.1.12 GUI 工作已完成；Phase 8G.1 已完成網路可行性／安全邊界分析與延遲回歸；Phase 8F.2、8F.3 尚未開始。
+目前版本是四人、兩隊、四輪的 Bridge-inspired 遊戲，保留既有 Bidding、合約、跟牌、13 墩與自訂計分規則。Phase 0–5.3、6A、6B、7A-1、7A-2、7B-1、7B-2、7C 與 7D 核心稽核已完成；目前 25/25 種正式功能牌皆有 Server handler：01–25（第 13 號有三張實體卡，共 27 張）。Phase 8A/8A.1、8B、8C、8C.1、8D、8E、8F.1 及 8F.1.1–8F.1.12 GUI 工作已完成；Phase 8G.1 及 8G.2–8G.3 已完成網路可行性、安全邊界、端點診斷與延遲回歸；Phase 8F.2、8F.3 尚未開始。
 
 ## 環境與安裝
 
@@ -592,6 +592,8 @@ python3 -m pytest -q
 - `bridge_game/network/session.py`：連線 session、固定 Player ID、送出鎖與 request ID 記錄。
 - `bridge_game/network/server.py`：localhost TCP listener、Lobby、單一 control queue、權威 GameEngine、個人 View 廣播與斷線處理。
 - `bridge_game/network/client.py`：可程式化的 `NetworkClient` 與簡易互動式 Terminal client。
+- `bridge_game/network/diagnostics.py`：IPv4／hostname endpoint 驗證、玩家可理解的
+  TCP 連線錯誤分類，以及不保證可達性的本機介面地址候選。
 - `bridge_game/testing/bot_policy.py`：只讀 PlayerView 的可重現 Bot Policy 及未來情境測試用 Scripted Policy。
 - `bridge_game/testing/bot_client.py`：沿用 `NetworkClient` 的開發用 Bot Client 與執行結果紀錄。
 - `bridge_game/testing/simulation.py`：三 Bot 外接模式、四 Bot 自動遊戲與多場 Stress Test CLI。
@@ -622,6 +624,32 @@ python3 -m pytest -q
 
 `ActionResult` 只回傳 accepted、錯誤碼、state revision 及已授權事件，不回傳完整 GameState。Network server 會把 ActionResult 作為操作確認，把公開／私人事件透過 `EVENT` message 發送，並在每次成功操作後為每個連線送出新的 `PLAYER_VIEW`。`PlayerView` 只含自己的完整手牌；其他玩家只有 hand count。Flash 期間自己的未出手牌只使用 Server 產生的不透明 token，12/22/25 的秘密參數不會進入其他玩家的 View、EVENT 或 ACTION_RESULT。
 
+## Phase 8G.2–8G.3 私人網路準備
+
+房主仍可由正式主選單建立 `0.0.0.0` LAN 房間；Lobby 現在會將可取得的本機
+IPv4 候選標示為區域網路、Tailscale、WSL 或需要確認的虛擬介面。這些標示是
+操作提示，不是 discovery 或連線保證；`0.0.0.0` 不能當作 Client 目的地。
+加入房間接受 IPv4 與合法 hostname，並在背景執行緒區分地址錯誤、DNS 失敗、
+逾時、拒絕、不可達、房滿及房主關閉，不阻塞 Pygame 主迴圈。取消加入、關閉
+房間及返回主選單會清理 socket、接收 thread、Server、Bot 與 pending join。
+
+```bash
+# 房主：正式 GUI 選「建立房間」；或使用既有 CLI Server
+./.venv/bin/python -m bridge_game.network.server --host 0.0.0.0 --port 8765 --debug
+
+# 其他玩家：使用房主確認過的 LAN 或私人 Tailscale 地址
+./.venv/bin/python -m bridge_game.gui \
+  --connect --host <HOST_IPV4_OR_HOSTNAME> --port 8765 --name Alice
+```
+
+跨電腦 Tailscale／WSL 的實際可達性仍未在本環境宣稱通過；Windows Tailscale、
+WSL NAT 或 mirrored networking、Windows Firewall 及必要的管理員設定都由使用者
+自行確認，專案不會自動修改。完整操作及後續真人驗收清單見
+[`NETWORK_GUIDE.md`](NETWORK_GUIDE.md)。本階段保留 25 種技能、GUI 無面板牌桌、
+PlayerView 隱私隔離及既有 TCP protocol；未實作 Reconnect、房主轉移或公網部署。
+本次工作樹最新完整回歸為 `473 passed、0 failed、0 skipped`；另完成無技能及技能
+四 Bot TCP Stress 各 10/10（各 40 輪、520 墩、0 timeout）。
+
 ## 開發規範
 
-請先閱讀 `AGENTS.md`。目前 Phase 4A LAN bind 準備、Phase 4B 開發用 Bot／Stress Test、Phase 4C Network Terminal 四方形牌桌、Phase 5 功能牌共用架構、Phase 6A–7D 技能效果、Phase 8A–8E GUI 應用程式入口、Phase 8F.1 可替換素材／視覺修正、Phase 8F.1.1–8F.1.4 操作及發牌修正、Phase 8F.1.5–8F.1.8 全畫面牌桌／贏墩牌堆／牌海翻面、Phase 8F.1.9 無固定面板牌桌／技能視覺回饋、Phase 8F.1.10 舊座標移除／正常行動自動跳過技能／隱者之紫私人結果、Phase 8F.1.11 正式主選單指定技能／自訂練習已完成；真正跨電腦 LAN 實測、身份驗證、重連仍未完成。不可把 Bot 當成正式 AI 或 Reconnect，也不要開始 Phase 8F.2、8F.3 或 Phase 9。
+請先閱讀 `AGENTS.md`。目前 Phase 4A LAN bind 準備、Phase 4B 開發用 Bot／Stress Test、Phase 4C Network Terminal 四方形牌桌、Phase 5 功能牌共用架構、Phase 6A–7D 技能效果、Phase 8A–8E GUI 應用程式入口、Phase 8F.1 可替換素材／視覺修正、Phase 8F.1.1–8F.1.4 操作及發牌修正、Phase 8F.1.5–8F.1.8 全畫面牌桌／贏墩牌堆／牌海翻面、Phase 8F.1.9 無固定面板牌桌／技能視覺回饋、Phase 8F.1.10 舊座標移除／正常行動自動跳過技能／隱者之紫私人結果、Phase 8F.1.11 正式主選單指定技能／自訂練習、Phase 8G.1–8G.3 網路安全邊界／端點診斷／私人網路操作準備已完成；真正跨電腦 LAN 實測、身份驗證、重連仍未完成。不可把 Bot 當成正式 AI 或 Reconnect，也不要開始 Phase 8F.2、8F.3 或 Phase 9。

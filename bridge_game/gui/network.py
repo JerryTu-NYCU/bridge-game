@@ -10,6 +10,7 @@ import queue
 import threading
 
 from bridge_game.network.client import NetworkClient
+from bridge_game.network.diagnostics import user_message_for_code
 from bridge_game.network.protocol import MessageType
 
 
@@ -31,6 +32,8 @@ class GuiNetworkSession:
         self.finished = False
         self.status = "尚未連線"
         self.last_error = None
+        self.error_code = None
+        self.disconnect_reason = None
         self.recent_events = deque(maxlen=8)
         self.lobby_state = {
             "joined_count": 0,
@@ -40,6 +43,7 @@ class GuiNetworkSession:
         }
         self.last_message_type = None
         self._latest_view_revision = None
+        self._pending_request_ids = set()
         self._messages = queue.Queue()
         self._receiver = None
         self._stop = threading.Event()
@@ -59,7 +63,10 @@ class GuiNetworkSession:
         self.joined = False
         self.finished = False
         self.last_error = None
+        self.error_code = None
+        self.disconnect_reason = None
         self._latest_view_revision = None
+        self._pending_request_ids.clear()
         self.connected = True
         self.finished = False
         self._stop.clear()
@@ -85,7 +92,15 @@ class GuiNetworkSession:
         """Forward an already validated ActionRequest to the server boundary."""
         self.last_error = None
         self.status = "操作已送出，等待伺服器確認"
-        self.client.send_action(action_request)
+        request_id = getattr(action_request, "request_id", None)
+        if request_id is not None:
+            self._pending_request_ids.add(request_id)
+        try:
+            self.client.send_action(action_request)
+        except (ConnectionError, OSError):
+            if request_id is not None:
+                self._pending_request_ids.discard(request_id)
+            raise
 
     def poll(self, limit=32):
         """Apply at most ``limit`` queued protocol messages and return them."""
@@ -107,11 +122,12 @@ class GuiNetworkSession:
                 except TimeoutError:
                     continue
                 except (ConnectionError, OSError) as error:
+                    error_code = getattr(error, "error_code", "DISCONNECTED")
                     self._messages.put({
                         "message_type": MessageType.ERROR,
                         "payload": {
-                            "error_code": "DISCONNECTED",
-                            "message": str(error),
+                            "error_code": error_code,
+                            "message": user_message_for_code(error_code, str(error)),
                         },
                     })
                     break
@@ -153,6 +169,9 @@ class GuiNetworkSession:
                 self.finished = True
                 self.status = "遊戲結束"
         elif message_type == MessageType.ACTION_RESULT:
+            request_id = payload.get("request_id")
+            if request_id is not None:
+                self._pending_request_ids.discard(request_id)
             result_revision = payload.get("state_revision")
             if self._is_stale_result(result_revision):
                 return
@@ -167,7 +186,12 @@ class GuiNetworkSession:
             event_type = payload.get("event_type", "事件")
             self.status = _event_status(event_type)
         elif message_type in {MessageType.ERROR, MessageType.GAME_ABORTED, MessageType.JOIN_REJECTED}:
-            self.last_error = payload.get("message") or str(payload)
+            self.error_code = payload.get("error_code")
+            fallback = payload.get("message") or str(payload)
+            if message_type == MessageType.GAME_ABORTED and self.error_code == "PLAYER_DISCONNECTED":
+                fallback = "其他玩家已斷線，這場遊戲已中止。"
+            self.last_error = user_message_for_code(self.error_code, fallback)
+            self.disconnect_reason = self.last_error
             self.status = self.last_error
             self.finished = message_type in {MessageType.GAME_ABORTED, MessageType.JOIN_REJECTED}
             if message_type == MessageType.JOIN_REJECTED:

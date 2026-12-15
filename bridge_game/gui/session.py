@@ -6,7 +6,8 @@ import random
 import threading
 
 from bridge_game.gui.network import GuiNetworkSession
-from bridge_game.network.server import GameServer, detect_lan_ipv4_addresses
+from bridge_game.network.diagnostics import detect_network_endpoints, validate_host_port
+from bridge_game.network.server import GameServer
 from bridge_game.testing.scenarios import (
     configure_custom_scenario,
     configure_scenario,
@@ -47,6 +48,7 @@ class GuiGameSession:
         self._join_cancel = threading.Event()
         self.connecting = False
         self._practice_config = None
+        self._network_endpoints = ()
 
     @property
     def network(self):
@@ -58,14 +60,19 @@ class GuiGameSession:
 
     @property
     def lan_addresses(self):
-        if not self.server:
-            return ()
-        return detect_lan_ipv4_addresses()
+        return tuple(endpoint.address for endpoint in self.network_endpoints)
+
+    @property
+    def network_endpoints(self):
+        """Advisory host addresses captured when the room is created."""
+        return self._network_endpoints if self.server is not None else ()
 
     def host_room(self, name, port=8765, skills_enabled=False):
+        _host, port = validate_host_port("127.0.0.1", port, allow_ephemeral=True)
         self.close()
-        server = GameServer(host="0.0.0.0", port=int(port), skills_enabled=skills_enabled).start()
+        server = GameServer(host="0.0.0.0", port=port, skills_enabled=skills_enabled).start()
         self.server = server
+        self._network_endpoints = detect_network_endpoints()
         # A local host client uses loopback; the listener remains LAN-capable.
         self.client = GuiNetworkSession(host="127.0.0.1", port=server.port, name=name).connect()
         self.info = SessionInfo("host", "0.0.0.0", server.port, bool(skills_enabled), True, False)
@@ -73,14 +80,16 @@ class GuiGameSession:
         return self
 
     def join_room(self, host, port, name):
+        host, port = validate_host_port(host, port)
         self.close()
-        self.client = GuiNetworkSession(host=host, port=int(port), name=name).connect(timeout=5)
-        self.info = SessionInfo("join", host, int(port), False, False, False)
+        self.client = GuiNetworkSession(host=host, port=port, name=name).connect(timeout=5)
+        self.info = SessionInfo("join", host, port, False, False, False)
         self._closed = False
         return self
 
     def begin_join(self, host, port, name):
         """Start a bounded connection attempt away from the Pygame thread."""
+        host, port = validate_host_port(host, port)
         self.close()
         self.connecting = True
         self._join_cancel = threading.Event()
@@ -88,14 +97,14 @@ class GuiGameSession:
 
         def worker():
             try:
-                client = GuiNetworkSession(host=host, port=int(port), name=name).connect(timeout=5)
+                client = GuiNetworkSession(host=host, port=port, name=name).connect(timeout=5)
                 if self._join_cancel.is_set():
                     client.close()
                 else:
-                    self._join_results.put((client, None, host, int(port), name))
+                    self._join_results.put((client, None, host, port, name))
             except (ConnectionError, OSError, ValueError) as error:
                 if not self._join_cancel.is_set():
-                    self._join_results.put((None, error, host, int(port), name))
+                    self._join_results.put((None, error, host, port, name))
 
         self._join_thread = threading.Thread(target=worker, name="bridge-game-gui-join", daemon=True)
         self._join_thread.start()
@@ -208,14 +217,18 @@ class GuiGameSession:
         return self.start_practice(**self._practice_config)
 
     def close(self):
-        if self._closed and self.server is None and self.client is None:
+        if self._closed and self.server is None and self.client is None and self._join_thread is None:
             return
-        client, server, bots = self.client, self.server, self.bot_thread
+        client, server, bots, join_thread = (
+            self.client, self.server, self.bot_thread, self._join_thread
+        )
         self._join_cancel.set()
         self.client = None
         self.server = None
         self.bot_thread = None
+        self._join_thread = None
         self.info = None
+        self._network_endpoints = ()
         self._closed = True
         self.connecting = False
         if client is not None:
@@ -224,3 +237,5 @@ class GuiGameSession:
             server.stop()
         if bots is not None and bots is not threading.current_thread():
             bots.join(timeout=2)
+        if join_thread is not None and join_thread is not threading.current_thread():
+            join_thread.join(timeout=1)

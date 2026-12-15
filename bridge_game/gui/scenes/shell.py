@@ -19,6 +19,7 @@ from bridge_game.gui.widgets.button import Button
 from bridge_game.gui.widgets.panel import draw_panel, draw_text, draw_wrapped_text, wrap_text
 from bridge_game.gui.widgets.skill_card import draw_skill_card
 from bridge_game.gui.practice import practice_combinations, practice_scenarios
+from bridge_game.network.diagnostics import user_message_for_error, validate_host_port
 from bridge_game.skills.registry import build_default_registry
 
 
@@ -248,7 +249,7 @@ class JoinRoomScene(FormScene):
     def draw(self, surface):
         self.draw_form(surface, "加入 LAN 房間", "輸入房主提供的 LAN IPv4 地址與 Port。127.0.0.1 僅適用於同一台電腦。")
         self.name.draw(surface, self.fonts, self.theme, "玩家名稱")
-        self.host.draw(surface, self.fonts, self.theme, "房主 IP 地址")
+        self.host.draw(surface, self.fonts, self.theme, "房主 IPv4／hostname")
         self.port.draw(surface, self.fonts, self.theme, "Port")
         self.button(surface, "join", (520, 455, 240, 48), "加入房間")
         self.back_button(surface)
@@ -256,16 +257,15 @@ class JoinRoomScene(FormScene):
 
     def _join(self):
         try:
-            port = int(self.port.value)
-            if not self.host.value.strip() or not 1 <= port <= 65535: raise ValueError
-            self.context["settings"].last_host = self.host.value.strip()
+            host, port = validate_host_port(self.host.value, self.port.value)
+            self.context["settings"].last_host = host
             self.context["settings"].last_port = port
             self.context["settings"].player_name = self.name.value.strip() or "Human"
             self.context["store"].save(self.context["settings"])
-            self.context["session"].begin_join(self.host.value.strip(), port, self.name.value.strip() or "Human")
+            self.context["session"].begin_join(host, port, self.name.value.strip() or "Human")
             self.manager.switch(ConnectingScene)
-        except (ValueError, OSError, ConnectionError):
-            self.error = "加入失敗：請檢查 IP、Port、房間是否已啟動或是否已額滿。"
+        except (ValueError, OSError, ConnectionError) as error:
+            self.error = user_message_for_error(error)
 
     def handle_event(self, event):
         self.handle_fields(event, (self.name, self.host, self.port))
@@ -493,7 +493,7 @@ class ConnectingScene(BaseScene):
         if result is True:
             self.manager.switch(LobbyScene)
         elif result is not None:
-            self.context["error_message"] = f"連線失敗：{result}"
+            self.context["error_message"] = user_message_for_error(result)
             self.manager.switch(DisconnectScene)
 
     def draw(self, surface):
@@ -531,19 +531,28 @@ class LobbyScene(BaseScene):
         state = session.lobby
         self.buttons = {}
         draw_panel(surface, self.pygame, self.pygame.Rect(180, 190, 920, 420), self.theme, title="房間資訊", accent=self.theme.gold)
-        address = "本機房主" if info and info.mode == "host" else f"{info.host if info else '-'}:{info.port if info else '-'}"
-        draw_text(surface, self.pygame, f"連線地址：{address}", 220, 245, self.theme, 17, self.theme.cream)
+        if info and info.mode == "host":
+            address = f"Server 監聽：0.0.0.0:{info.port}（此地址不可直接分享）"
+        else:
+            address = f"房主地址：{info.host if info else '-'}:{info.port if info else '-'}"
+        draw_text(surface, self.pygame, address, 220, 245, self.theme, 15, self.theme.cream)
         self.button(surface, "copy_address", (850, 235, 210, 32), "複製地址")
         if info and info.mode == "host":
-            candidates = session.lan_addresses or ("尚未判定（請確認本機網路介面）",)
-            draw_wrapped_text(surface, self.pygame, "可供 LAN 嘗試的地址：" + ", ".join(candidates) + f" : {info.port}", self.pygame.Rect(220, 300, 790, 32), self.theme, 12, self.theme.warning)
+            endpoints = session.network_endpoints
+            if endpoints:
+                draw_text(surface, self.pygame, "可分享候選（請由房主確認可達性）：", 220, 300, self.theme, 12, self.theme.warning)
+                for index, endpoint in enumerate(endpoints[:3]):
+                    draw_text(surface, self.pygame, f"{endpoint.label}：{endpoint.address}:{info.port}", 240, 322 + index * 22, self.theme, 12, self.theme.warning)
+            else:
+                draw_text(surface, self.pygame, "尚未偵測到可分享地址，請確認本機網路介面。", 220, 300, self.theme, 12, self.theme.warning)
         draw_text(surface, self.pygame, f"模式：{'功能牌' if info and info.skills_enabled else '無技能'}", 220, 278, self.theme, 15, self.theme.muted)
-        draw_text(surface, self.pygame, f"目前玩家：{state.get('joined_count', 0)}／{state.get('capacity', 4)}", 220, 350, self.theme, 22, self.theme.gold, True)
+        player_y = 385 if info and info.mode == "host" and session.network_endpoints else 350
+        draw_text(surface, self.pygame, f"目前玩家：{state.get('joined_count', 0)}／{state.get('capacity', 4)}", 220, player_y, self.theme, 22, self.theme.gold, True)
         players = {item.get("player_id"): item for item in state.get("players", ())}
         for index in range(4):
             item = tuple(players.values())[index] if index < len(players) else None
             label = f"玩家 {index + 1}：{item.get('player_name', '-')}（{item.get('player_id', '-')}/{item.get('seat_id', '-') }）" if item else f"玩家 {index + 1}：等待加入"
-            draw_text(surface, self.pygame, label, 260, 395 + index * 36, self.theme, 16, self.theme.cream if item else self.theme.muted)
+            draw_text(surface, self.pygame, label, 260, player_y + 45 + index * 30, self.theme, 14, self.theme.cream if item else self.theme.muted)
         self.button(surface, "leave", (920, 625, 180, 42), "離開房間")
         if self.notice:
             draw_text(surface, self.pygame, self.notice, 220, 585, self.theme, 12, self.theme.green)
@@ -554,7 +563,11 @@ class LobbyScene(BaseScene):
         if event.type == self.pygame.MOUSEBUTTONDOWN and event.button == 1 and self.click(event.pos) == "copy_address":
             session = self.context["session"]
             info = session.info
-            host = (session.lan_addresses[0] if info and info.mode == "host" and session.lan_addresses else (info.host if info else "127.0.0.1"))
+            host = (
+                session.network_endpoints[0].address
+                if info and info.mode == "host" and session.network_endpoints
+                else (info.host if info else "127.0.0.1")
+            )
             try:
                 self.pygame.scrap.init()
                 self.pygame.scrap.put(self.pygame.SCRAP_TEXT, f"{host}:{info.port if info else ''}".encode("utf-8"))

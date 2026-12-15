@@ -310,7 +310,7 @@ def submit_gui_intent(network_session, controller, scene, intent):
             action = controller.from_intent({"type": "SKIP_SKILL"}, view)
             network_session.send_action(action)
             if hasattr(scene, "mark_action_pending"):
-                scene.mark_action_pending(action.action_type, action.expected_action_window)
+                _mark_action_pending(scene, action)
             else:
                 scene.pending = True
             scene.command_text = ""
@@ -320,7 +320,7 @@ def submit_gui_intent(network_session, controller, scene, intent):
         if action is not None:
             network_session.send_action(action)
             if hasattr(scene, "mark_action_pending"):
-                scene.mark_action_pending(action.action_type, action.expected_action_window)
+                _mark_action_pending(scene, action)
             else:
                 scene.pending = True
             scene.command_text = ""
@@ -378,7 +378,7 @@ def resume_deferred_gui_intent(network_session, controller, scene):
             scene.clear_deferred_intent()
         network_session.send_action(action)
         if hasattr(scene, "mark_action_pending"):
-            scene.mark_action_pending(action.action_type, action.expected_action_window)
+            _mark_action_pending(scene, action)
         else:
             scene.pending = True
         scene.set_action_status("正常操作已送出，等待伺服器確認")
@@ -439,6 +439,23 @@ def _cancel_deferred(scene, message):
     if hasattr(scene, "clear_selection"):
         scene.clear_selection()
     scene.set_action_status(message)
+
+
+def _mark_action_pending(scene, action):
+    """Record the request identity when the scene supports it.
+
+    The two-argument fallback keeps lightweight preview doubles compatible;
+    production ``TableScene`` uses the request ID to ignore delayed results
+    belonging to an older click.
+    """
+    try:
+        scene.mark_action_pending(
+            action.action_type,
+            action.expected_action_window,
+            action.request_id,
+        )
+    except TypeError:
+        scene.mark_action_pending(action.action_type, action.expected_action_window)
 
 
 def _one_based_index(value, length):
