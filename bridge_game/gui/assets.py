@@ -144,7 +144,9 @@ class AssetManager:
 def default_asset_root() -> Path:
     """Resolve repository and Windows/macOS PyInstaller assets without cwd."""
     frozen_root = getattr(sys, "_MEIPASS", None)
-    if frozen_root:
+    if getattr(sys, "frozen", False) or frozen_root:
+        if not frozen_root:
+            raise RuntimeError("Frozen runtime did not provide sys._MEIPASS")
         frozen = Path(frozen_root)
         candidates = (
             frozen / "assets",
@@ -154,6 +156,7 @@ def default_asset_root() -> Path:
         for bundled in candidates:
             if bundled.is_dir():
                 return bundled
+        raise RuntimeError(f"Frozen runtime assets were not found below {frozen}")
     executable = getattr(sys, "executable", None)
     if executable:
         executable_path = Path(executable)

@@ -20,12 +20,18 @@ PLAYING_SUITS = ("clubs", "diamonds", "hearts", "spades")
 FORBIDDEN_NAMES = (".git", ".venv", "tests", "artifacts", "art_import_v2", "__pycache__")
 
 
-def find_runtime_root(bundle: Path) -> Path:
-    candidates = (bundle, bundle / "Contents" / "Resources", bundle / "Contents" / "MacOS")
+def find_runtime_root(bundle: Path, platform_name: str) -> Path:
+    if platform_name == "windows":
+        candidates = (bundle / "_internal",)
+    elif platform_name == "macos":
+        candidates = (bundle / "Contents" / "Resources",)
+    else:
+        raise ValueError(f"unsupported bundle platform: {platform_name}")
     for candidate in candidates:
         if (candidate / "assets" / "manifest.json").is_file():
             return candidate
-    raise RuntimeError(f"assets/manifest.json was not found below {bundle}")
+    expected = candidates[0] / "assets" / "manifest.json"
+    raise RuntimeError(f"runtime manifest was not found at {expected}")
 
 
 def required_asset_paths(manifest: dict) -> set[str]:
@@ -48,7 +54,7 @@ def required_asset_paths(manifest: dict) -> set[str]:
 
 def validate_bundle(bundle: str | Path, platform_name: str) -> list[str]:
     bundle_path = Path(bundle).resolve()
-    runtime_root = find_runtime_root(bundle_path)
+    runtime_root = find_runtime_root(bundle_path, platform_name)
     errors: list[str] = []
     manifest_path = runtime_root / "assets" / "manifest.json"
     try:
@@ -69,7 +75,7 @@ def validate_bundle(bundle: str | Path, platform_name: str) -> list[str]:
             errors.append(f"missing release file: {relative}")
 
     executable = (
-        runtime_root / "BridgeGame.exe"
+        bundle_path / "BridgeGame.exe"
         if platform_name == "windows"
         else bundle_path / "Contents" / "MacOS" / "BridgeGame"
     )

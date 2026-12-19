@@ -58,6 +58,8 @@ def test_workflow_diagnostic_is_manual_and_uploads_only_small_diagnostics():
 
 def test_windows_spec_uses_collect_for_the_onedir_bundle():
     assert "analysis.scripts,\n    [],\n    exclude_binaries=True," in WINDOWS_SPEC
+    assert 'contents_directory="_internal"' in WINDOWS_SPEC
+    assert 'contents_directory="_internal"' in MACOS_SPEC
 
 
 def test_native_build_scripts_fail_before_followup_steps():
@@ -97,3 +99,9 @@ def test_smoke_scripts_fail_clearly_for_missing_zip():
     assert 'ZIP artifact was not found: $ZipPath' in WINDOWS_SMOKE
     assert '[[ ! -f "$ZIP_PATH" ]]' in MACOS_SMOKE
     assert 'ZIP artifact was not found: $ZIP_PATH' in MACOS_SMOKE
+
+
+def test_windows_bundle_contract_uses_pyinstaller_internal_root():
+    assert '$RuntimeRoot = Join-Path $BundleRoot "_internal"' in WINDOWS_BUILD
+    assert '$RuntimeRoot = Join-Path $BundlePath "_internal"' in WINDOWS_SMOKE
+    assert 'Join-Path $RuntimeRoot $RelativePath' in WINDOWS_SMOKE

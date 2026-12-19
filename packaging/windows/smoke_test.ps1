@@ -29,6 +29,10 @@ if (-not $BundlePath) {
 }
 $BundlePath = (Resolve-Path $BundlePath).Path
 $Executable = Join-Path $BundlePath "BridgeGame.exe"
+$RuntimeRoot = Join-Path $BundlePath "_internal"
+if (-not (Test-Path $RuntimeRoot -PathType Container)) {
+    throw "Windows PyInstaller runtime root was not found: $RuntimeRoot"
+}
 $RequiredFiles = @(
     "BridgeGame.exe",
     "assets\manifest.json",
@@ -47,7 +51,11 @@ $RequiredFiles = @(
     "LICENSES\imageio-ffmpeg-BSD-2-Clause.txt"
 )
 foreach ($RelativePath in $RequiredFiles) {
-    $Path = Join-Path $BundlePath $RelativePath
+    $Path = if ($RelativePath -eq "BridgeGame.exe") {
+        $Executable
+    } else {
+        Join-Path $RuntimeRoot $RelativePath
+    }
     if (-not (Test-Path $Path -PathType Leaf)) {
         throw "Missing release file: $RelativePath"
     }

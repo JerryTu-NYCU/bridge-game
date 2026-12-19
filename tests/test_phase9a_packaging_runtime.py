@@ -19,6 +19,27 @@ def test_frozen_asset_root_uses_pyinstaller_bundle(monkeypatch, tmp_path):
     assert default_asset_root() == bundle / "assets"
 
 
+def test_frozen_asset_root_uses_pyinstaller_internal_runtime_root(monkeypatch, tmp_path):
+    bundle = tmp_path / "BridgeGame"
+    (bundle / "_internal" / "assets").mkdir(parents=True)
+    monkeypatch.setattr("bridge_game.gui.assets.sys.frozen", True, raising=False)
+    monkeypatch.setattr("bridge_game.gui.assets.sys._MEIPASS", str(bundle / "_internal"), raising=False)
+    assert default_asset_root() == bundle / "_internal" / "assets"
+
+
+def test_frozen_asset_root_does_not_fallback_to_repository(monkeypatch, tmp_path):
+    bundle = tmp_path / "BridgeGame" / "_internal"
+    bundle.mkdir(parents=True)
+    monkeypatch.setattr("bridge_game.gui.assets.sys.frozen", True, raising=False)
+    monkeypatch.setattr("bridge_game.gui.assets.sys._MEIPASS", str(bundle), raising=False)
+    try:
+        default_asset_root()
+    except RuntimeError as error:
+        assert "Frozen runtime assets" in str(error)
+    else:
+        raise AssertionError("frozen asset lookup fell back to a source path")
+
+
 def test_frozen_asset_root_supports_macos_contents_resources(monkeypatch, tmp_path):
     bundle = tmp_path / "BridgeGame.app" / "Contents"
     (bundle / "Resources" / "assets").mkdir(parents=True)

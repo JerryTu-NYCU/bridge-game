@@ -111,6 +111,7 @@ exe = EXE(
     upx=False,
     console=False,
     disable_windowed_traceback=False,
+    contents_directory="_internal",
 )
 coll = COLLECT(
     exe,

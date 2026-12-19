@@ -176,16 +176,20 @@ if ($Diagnostic) {
 
 $BundleRoot = Join-Path $DistRoot "BridgeGame"
 $Executable = Join-Path $BundleRoot "BridgeGame.exe"
+$RuntimeRoot = Join-Path $BundleRoot "_internal"
 if (-not (Test-Path $Executable)) {
     throw "PyInstaller completed without producing $Executable"
 }
+if (-not (Test-Path $RuntimeRoot -PathType Container)) {
+    throw "PyInstaller completed without producing the Windows runtime root: $RuntimeRoot"
+}
 
-$GuideDestination = Join-Path $BundleRoot "PLAYING_GUIDE.txt"
-$NoticesDestination = Join-Path $BundleRoot "THIRD_PARTY_NOTICES.txt"
+$GuideDestination = Join-Path $RuntimeRoot "PLAYING_GUIDE.txt"
+$NoticesDestination = Join-Path $RuntimeRoot "THIRD_PARTY_NOTICES.txt"
 Copy-Item -LiteralPath (Join-Path $PackagingRoot "PLAYING_GUIDE.txt") -Destination $GuideDestination -Force
 Copy-Item -LiteralPath (Join-Path $PackagingRoot "THIRD_PARTY_NOTICES.txt") -Destination $NoticesDestination -Force
-Copy-Item -LiteralPath $BuildInfoPath -Destination (Join-Path $BundleRoot "BUILD_INFO.txt") -Force
-$LicenseDirectory = Join-Path $BundleRoot "LICENSES"
+Copy-Item -LiteralPath $BuildInfoPath -Destination (Join-Path $RuntimeRoot "BUILD_INFO.txt") -Force
+$LicenseDirectory = Join-Path $RuntimeRoot "LICENSES"
 New-Item -ItemType Directory -Force -Path $LicenseDirectory | Out-Null
 $PygameLicensePath = (& $PythonCommand @PythonPrefix -c "import os; os.environ['PYGAME_HIDE_SUPPORT_PROMPT'] = '1'; import pathlib, pygame; print(pathlib.Path(pygame.__file__).parent / 'docs' / 'generated' / 'LGPL.txt')").Trim()
 if (-not (Test-Path $PygameLicensePath -PathType Leaf)) {
