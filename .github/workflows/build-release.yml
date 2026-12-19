@@ -99,7 +99,9 @@ jobs:
           $machine = python -c "import platform; print(platform.machine())"
           if ($machine.Trim() -notin @("AMD64", "x86_64")) { throw "Expected Windows x64 runner, got $machine" }
           $pythonPath = (Get-Command python).Source
-          & powershell.exe -ExecutionPolicy Bypass -File .\packaging\windows\build.ps1 -Python $pythonPath -SkipInstall -Clean -Diagnostic:${{ inputs.diagnostic }}
+          $diagnosticArgs = @()
+          if ("${{ inputs.diagnostic }}" -eq "true") { $diagnosticArgs = @("-Diagnostic") }
+          & powershell.exe -ExecutionPolicy Bypass -File .\packaging\windows\build.ps1 -Python $pythonPath -SkipInstall -Clean @diagnosticArgs
           if ($LASTEXITCODE -ne 0) { throw "Windows packaging build failed with exit code $LASTEXITCODE" }
 
           $version = (Get-Content .\packaging\RELEASE_VERSION -Raw).Trim()

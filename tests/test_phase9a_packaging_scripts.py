@@ -52,6 +52,8 @@ def test_workflow_diagnostic_is_manual_and_uploads_only_small_diagnostics():
     assert "Upload Windows bundle diagnostics" in WORKFLOW
     assert "packaging/windows/build/diagnostics/" in WORKFLOW
     assert "always() && inputs.diagnostic" in WORKFLOW
+    assert 'if ("${{ inputs.diagnostic }}" -eq "true")' in WORKFLOW
+    assert '@diagnosticArgs' in WORKFLOW
 
 
 def test_windows_spec_uses_collect_for_the_onedir_bundle():
