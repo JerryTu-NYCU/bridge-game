@@ -14,6 +14,22 @@ if (-not $Python) { $Python = (Get-Command python.exe -ErrorAction Stop).Source 
 $ExtractRoot = ""
 $SmokeRoot = ""
 $LocationPushed = $false
+function Remove-TemporaryDirectory {
+    param([string]$PathToRemove)
+    if (-not $PathToRemove -or -not (Test-Path -LiteralPath $PathToRemove)) { return }
+    for ($Attempt = 1; $Attempt -le 10; $Attempt++) {
+        try {
+            Remove-Item -LiteralPath $PathToRemove -Recurse -Force -ErrorAction Stop
+            return
+        } catch {
+            if ($Attempt -eq 10) {
+                Write-Warning "Temporary smoke directory remained locked after retries: $PathToRemove"
+                return
+            }
+            Start-Sleep -Milliseconds 500
+        }
+    }
+}
 try {
 if ($ZipPath) {
     if (-not (Test-Path -LiteralPath $ZipPath -PathType Leaf)) {
@@ -84,8 +100,8 @@ $Screenshot = Join-Path $SmokeRoot "menu.png"
     if ($LASTEXITCODE -ne 0) { throw "Frozen bundle resource validation failed." }
 } finally {
     if ($LocationPushed) { Pop-Location }
-    if ($SmokeRoot -and (Test-Path $SmokeRoot)) { Remove-Item -LiteralPath $SmokeRoot -Recurse -Force }
-    if ($ExtractRoot -and (Test-Path $ExtractRoot)) { Remove-Item -LiteralPath $ExtractRoot -Recurse -Force }
+    Remove-TemporaryDirectory $SmokeRoot
+    Remove-TemporaryDirectory $ExtractRoot
 }
 
 Write-Host "Smoke test passed from a separate working directory: $BundlePath"
