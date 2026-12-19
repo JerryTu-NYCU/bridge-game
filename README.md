@@ -1,6 +1,6 @@
 # 來橋一下
 
-目前版本是四人、兩隊、四輪的《來橋一下》Bridge-inspired 遊戲，保留既有 Bidding、合約、跟牌、13 墩與自訂計分規則。Phase 0–5.3、6A、6B、7A-1、7A-2、7B-1、7B-2、7C 與 7D 核心稽核已完成；目前 25/25 種正式功能牌皆有 Server handler：01–25（第 13 號有三張實體卡，共 27 張）。Phase 8A/8A.1、8B、8C、8C.1、8D、8E、8F.1 及 8F.1.1–8F.1.12 GUI 工作已完成；Phase 8G.1 及 8G.2–8G.3 已完成網路可行性、安全邊界、端點診斷與延遲回歸；Phase 8F.2B–8F.2D、8F.3A–8F.3B 正式美術、媒體、發牌與結算演出，以及 Phase 8F.2E、8F.2F GUI 排版修正已完成，尚未提供的技能專屬媒體除外。
+目前版本是四人、兩隊、四輪的《來橋一下》Bridge-inspired 遊戲，保留既有 Bidding、合約、跟牌、13 墩與自訂計分規則。Phase 0–5.3、6A、6B、7A-1、7A-2、7B-1、7B-2、7C 與 7D 核心稽核已完成；目前 25/25 種正式功能牌皆有 Server handler：01–25（第 13 號有三張實體卡，共 27 張）。Phase 8A/8A.1、8B、8C、8C.1、8D、8E、8F.1 及 8F.1.1–8F.1.12 GUI 工作已完成；Phase 8G.1 及 8G.2–8G.3 已完成網路可行性、安全邊界、端點診斷與延遲回歸；Phase 8F.2B–8F.2D、8F.3A–8F.3B 正式美術、媒體、發牌與結算演出，以及 Phase 8F.2E、8F.2F、8F.4、8F.4.1 的 GUI 回饋、叫牌資訊與操作引導已完成，尚未提供的技能專屬媒體除外。
 
 ## 環境與安裝
 
@@ -16,7 +16,7 @@ python3 -m venv .venv
 python3 -m pip install -r requirements.txt
 ```
 
-本專案遊戲與 TCP prototype 只使用 Python standard-library；Pygame 供 GUI 使用。正式媒體層使用可選的 `imageio-ffmpeg` wheel 逐幀播放主選單 MP4；缺少它或解碼失敗時仍使用靜態背景 fallback。Phase 8E 的主選單、LAN 房間、單人練習、圖鑑、規則頁與設定頁仍只是既有 TCP Client／Server 的 GUI 入口，不擁有遊戲規則。Phase 8F.1.5–8F.2F 的全畫面牌桌、贏墩牌堆及技能回饋仍是 presentation layer，缺少素材時仍使用 vector fallback。
+本專案遊戲與 TCP prototype 只使用 Python standard-library；Pygame 供 GUI 使用。正式媒體層使用可選的 `imageio-ffmpeg` wheel 逐幀播放主選單 MP4；缺少它或解碼失敗時仍使用靜態背景 fallback。Phase 8E 的主選單、LAN 房間、單人練習、圖鑑、規則頁與設定頁仍只是既有 TCP Client／Server 的 GUI 入口，不擁有遊戲規則。Phase 8F.1.5–8F.4 的全畫面牌桌、贏墩牌堆、技能回饋、持續狀態與操作引導仍是 presentation layer，缺少素材時仍使用 vector fallback。
 
 若 Linux 沒有中文字型，請安裝 Noto CJK（例如 Ubuntu 的 `fonts-noto-cjk`），或以 `BRIDGE_GAME_FONT=/path/to/font.ttf` 指定可顯示繁中的字型。GUI 會依序尋找環境變數、常見 CJK 字型及 DejaVu fallback。
 
@@ -600,6 +600,39 @@ Phase 8F.2E 新增的共用卡片、按鈕、圖鑑、指定情境、自訂分�
 
 共用 `Button` 提供 `decorative`、`standard`、`compact` 三種 presentation style：主選單使用正式裝飾素材，房間／設定／遊戲選單使用簡潔向量按鈕，叫牌及小型參數控制使用 Compact Button。裝飾素材只在大型按鈕使用，透明圓角外側不再繪製全尺寸黑色陰影；主選單房間操作與單人練習間距也已重新平衡。完整驗收為 `493 passed、0 failed、0 skipped`，截圖位於 `artifacts/phase8f2f/`。
 
+## Phase 8F.4 功能牌視覺回饋與操作引導
+
+Phase 8F.4 擴充既有 `SkillFeedback` 與 `TableScene`，由授權
+`PlayerView` 產生技能階段、玩家可讀操作提示、合法牌引導、ROOM 選牌進度、
+等待其他玩家進度及持續狀態 badge。短暫事件通知與必要操作提示分離；
+`Normal`／`Fast`／`Off` 三種動畫模式都保留必要提示、結果通知與授權狀態。
+
+技能事件現在可由牌桌右上角的「技能紀錄」入口重新查看，並區分公開事件與
+本玩家收到的私人事件。已授權的公開技能事件會使用 Registry 動態產生短暫
+功能牌牌面演出；秘密 trap 部署、Flash 真實牌面與 opaque token 不會被演出
+推導或公開。所有 25 張技能都有 presentation contract，但不新增技能規則、
+Action、TCP 欄位或第二套遊戲狀態。
+
+Phase 8F.4 fixture 預覽與驗收標記位於 [`artifacts/phase8f4/`](artifacts/phase8f4/)。
+其中 `fixture_*.png` 是離線授權 View 預覽；若有 `tcp_*.png`，才代表真正
+TCP PlayerView 驅動的截圖。跨電腦 LAN、Reconnect、技能專屬影片／語音／音效
+仍不在本階段。
+
+## Phase 8F.4.1 GUI 操作與叫牌資訊修正
+
+功能牌紀錄與叫牌紀錄共用同一套 modal 關閉與遮罩事件路徑，支援右上角 `×`、
+再次點擊入口、modal 外空白區域及 `Esc`；`Esc` 會先關閉桌面紀錄，不會直接開啟
+遊戲選單，且 modal 開啟時不會把滑鼠事件穿透到手牌或功能牌。
+
+Bidding 期間左上角顯示授權 `PlayerView.bidding_history` 的目前最高叫牌、叫牌者及
+目前行動玩家；四位玩家標籤顯示各自最近一次叫牌，右上角提供非永久占位的完整
+「叫牌紀錄」視窗。`Pass` 保留在歷史中但不覆蓋最高叫牌；正式合約成立後仍切回
+既有合約、莊家及王牌資訊。為讓右下角按鈕能標示不可用的階級／花色，
+`PlayerView` 增加最小公開 `legal_bids` 投影；它由 Server 產生，GUI 不自行判定叫牌。
+
+本階段驗收圖位於 [`artifacts/phase8f41/`](artifacts/phase8f41/)，並以 README
+區分 fixture View 與真正 TCP View 來源。
+
 ## 執行測試
 
 ```bash
@@ -607,6 +640,29 @@ python3 -m pytest -q
 ```
 
 測試使用 `pytest`。實際套件版本以目前 Python 環境為準；`requirements.txt` 是依賴版本宣告，不會在執行遊戲時自動安裝套件。
+
+## Phase 8H Release Readiness
+
+Phase 8H.1 已完成 GUI/TCP acceptance stability 修正。歷史五個偶發案例已
+連續 20/20 組通過；完整 pytest 在最終工作樹連續兩次均為 `506 passed,
+0 failed`（444.06 秒、447.49 秒）。修正只涉及 acceptance driver 的
+request-aware 同步、有限 monotonic frame budget、dirty-frame rendering、
+實際動畫 delta 與拒絕後等待下一個授權 View；沒有修改遊戲規則、技能效果、
+TCP protocol、Server authority 或 PlayerView 隱私邊界。
+
+最初失敗的矩陣案例是在第一輪 bidding、revision 15 等待錯誤的測試側
+pending；長流程案例則因 `TableScene.draw()` 每幀重畫整桌，在測試 deadline
+前由大量 Pygame blit／技能卡字型繪製消耗時間。現在正式 GUI/TCP focused
+suite 為 67 passed，無技能 TCP stress 5/5、技能 TCP stress 5/5，詳情與
+完整診斷見 [`RELEASE_READINESS.md`](RELEASE_READINESS.md)。
+
+Windows EXE 尚未製作；跨電腦 LAN/Tailscale、Windows 實機 SDL／音效／字型／
+MP4 驗證仍待後續階段。Phase 9A 尚未開始。
+
+Windows EXE 尚未製作；未來打包應隨包帶上程式、`assets/`、manifest、已授權
+字型與可選 media fallback，使玩家不需要 WSL、手動 Python、pip、Terminal 或
+手動搬移素材。25 張技能專屬動畫、技能音效、角色語音、動漫影片及額外美術
+仍依決策暫停；既有背景音樂、基本音效、通用動畫與操作引導保留。
 
 ## 程式結構
 
@@ -693,4 +749,4 @@ PlayerView 隱私隔離及既有 TCP protocol；未實作 Reconnect、房主轉�
 
 ## 開發規範
 
-請先閱讀 `AGENTS.md`。目前 Phase 4A LAN bind 準備、Phase 4B 開發用 Bot／Stress Test、Phase 4C Network Terminal 四方形牌桌、Phase 5 功能牌共用架構、Phase 6A–7D 技能效果、Phase 8A–8E GUI 應用程式入口、Phase 8F.1–8F.2F GUI 與正式素材整合、Phase 8G.1–8G.3 網路安全邊界／端點診斷／私人網路操作準備已完成。真正跨電腦 LAN 實測、身份驗證、重連、Windows 打包仍未完成。不可把 Bot 當成正式 AI 或 Reconnect，也不要開始 Phase 9。
+請先閱讀 `AGENTS.md`。目前 Phase 4A LAN bind 準備、Phase 4B 開發用 Bot／Stress Test、Phase 4C Network Terminal 四方形牌桌、Phase 5 功能牌共用架構、Phase 6A–7D 技能效果、Phase 8A–8E GUI 應用程式入口、Phase 8F.1–8F.4 GUI 與正式素材整合、Phase 8G.1–8G.3 網路安全邊界／端點診斷／私人網路操作準備已完成。真正跨電腦 LAN 實測、身份驗證、重連、Windows 打包仍未完成。不可把 Bot 當成正式 AI 或 Reconnect，也不要開始 Phase 9。

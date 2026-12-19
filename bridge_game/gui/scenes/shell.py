@@ -937,6 +937,12 @@ class NetworkTableScene(BaseScene):
         if audio is not None:
             audio.play_music("audio.music.table")
 
+    def on_exit(self):
+        # Scene transitions (restart, leave, or a pushed rules/gallery page)
+        # must not retain a stale local modal when this table is discarded or
+        # later resumed.
+        self.table._close_local_overlay("close_overlay")
+
     def update(self, delta):
         session = self.context["session"].network
         if session is None: return
@@ -976,6 +982,10 @@ class NetworkTableScene(BaseScene):
 
     def handle_event(self, event):
         if event.type == self.pygame.KEYDOWN and event.key == self.pygame.K_ESCAPE:
+            # Table-local overlays have first refusal.  In particular, Esc
+            # must close a skill/bidding log before it can open the game menu.
+            if self.table.handle_key(event.key) is not None:
+                return True
             self.menu_open = not self.menu_open; return True
         if self.menu_open and event.type == self.pygame.MOUSEBUTTONDOWN and event.button == 1:
             name = self.activate_button(event.pos)

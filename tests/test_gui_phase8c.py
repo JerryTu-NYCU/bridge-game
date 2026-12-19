@@ -126,32 +126,60 @@ def _run_mouse_tcp_game(skills_enabled=False, seed=None, animation_speed="normal
         controller = GuiActionController(request_prefix="mouse-test")
         surface = pygame.Surface((1280, 720))
         submitted = None
+        pending_request_id = None
         rendered_view_key = None
+        next_draw_at = time.monotonic()
+        next_frame_at = time.monotonic()
+        last_update_at = time.monotonic()
+        frame_interval = 1.0 / 60.0
         deadline = time.monotonic() + 130
         while time.monotonic() < deadline:
+            loop_started = time.monotonic()
             messages = session.poll()
             for message in messages:
                 if message.get("message_type") == "EVENT":
                     scene.handle_server_event(message.get("payload") or {})
                 elif message.get("message_type") == "ACTION_RESULT":
-                    scene.handle_action_result(message.get("payload") or {})
+                    payload = message.get("payload") or {}
+                    scene.handle_action_result(payload)
+                    if payload.get("request_id") == pending_request_id:
+                        if not payload.get("accepted"):
+                            # A rejected request is retryable only against the
+                            # next still-authoritative view.  Do not let the
+                            # test's local submitted key hide the rejection.
+                            submitted = None
+                        pending_request_id = None
             if session.last_error and scene.pending:
                 scene.pending = False
                 scene.selected_card = None
             view = session.latest_view
             if view is None:
-                time.sleep(0.002)
+                next_frame_at = max(next_frame_at + frame_interval, time.monotonic())
+                remaining = next_frame_at - time.monotonic()
+                if remaining > 0:
+                    time.sleep(remaining)
                 continue
             view_key = (view.get("state_revision"), view.get("action_window"))
-            if view_key != rendered_view_key:
+            view_changed = view_key != rendered_view_key
+            if view_changed:
                 scene.set_view(view)
                 rendered_view_key = view_key
-            scene.draw(surface)
-            scene.update_animations(0.016)
+            now = time.monotonic()
+            delta_seconds = min(0.25, max(0.0, now - last_update_at))
+            last_update_at = now
+            scene.update_animations(delta_seconds)
+            if view_changed or (
+                scene.animations.active_count and now >= next_draw_at
+            ):
+                scene.draw(surface)
+                next_draw_at = time.monotonic() + frame_interval
             # The production loop resumes a confirmed normal card/bid intent
             # only after the accepted SKIP_SKILL and the next authoritative
             # PlayerView.  Keep this real-TCP mouse driver on that same path.
-            resume_deferred_gui_intent(session, controller, scene)
+            resumed_action = resume_deferred_gui_intent(session, controller, scene)
+            if resumed_action is not None:
+                pending_request_id = resumed_action.request_id
+                submitted = None
             if view.get("final_result") is not None:
                 break
             own = view.get("player_id") == view.get("current_player_id")
@@ -207,12 +235,17 @@ def _run_mouse_tcp_game(skills_enabled=False, seed=None, animation_speed="normal
                         scene.draw(surface)
                         intent = scene.handle_mouse(scene._hand_draw_rects[legal[0]].center, pressed=True)
                 if intent is not None:
-                    _submit_gui_intent(session, controller, scene, intent)
-                    submitted = key
-            # Match the real Pygame loop; continuously rasterizing fonts at a
-            # tight test-loop can starve the server/control threads under the
-            # GIL and is not representative of a 60 FPS GUI.
-            time.sleep(0.016)
+                    sent_action = _submit_gui_intent(session, controller, scene, intent)
+                    if sent_action is not None:
+                        pending_request_id = sent_action.request_id
+                        submitted = key
+            # Keep network polling and animation updates at a bounded 60 FPS
+            # cadence, while dirty-frame rendering above avoids rasterizing an
+            # unchanged tabletop between authoritative View changes.
+            next_frame_at = max(next_frame_at + frame_interval, loop_started + frame_interval)
+            remaining = next_frame_at - time.monotonic()
+            if remaining > 0:
+                time.sleep(remaining)
         assert session.latest_view is not None
         assert session.latest_view.get("final_result") is not None
     finally:

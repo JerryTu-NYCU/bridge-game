@@ -461,7 +461,13 @@ def run_network(args):
                     viewport = Viewport(window_size)
                 elif event.type == pygame_module.KEYDOWN:
                     if event.key == pygame_module.K_ESCAPE:
-                        running = False
+                        # A local table log must close before the legacy
+                        # network loop treats Esc as an application exit.
+                        intent = scene.handle_key(event.key)
+                        if intent is not None:
+                            _submit_gui_intent(session, controller, scene, intent)
+                        else:
+                            running = False
                     elif event.key in key_previews and session.latest_view is None:
                         scene.set_view(preview_view(key_previews[event.key]))
                     elif args.debug_controls:

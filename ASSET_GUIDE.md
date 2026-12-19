@@ -1,4 +1,4 @@
-# Bridge Game 美術資源指南（Phase 8F.2B–8F.3B、8F.2E–8F.2F）
+# Bridge Game 美術資源指南（Phase 8F.2B–8F.3B、8F.2E–8F.2F、8F.4）
 
 本階段將使用者提供的《來橋一下》資源接入既有 presentation layer。遊戲規則、技能資料、牌面合法性及秘密資訊仍由既有 Server／PlayerView 提供；圖片檔名不會決定任何遊戲規則。全畫面牌桌使用同一份 `TableLayout` 幾何，素材不得把玩家資訊或未授權牌面烘焙進背景。缺少非必要資源時仍使用 vector 或靜態 fallback。
 
@@ -62,6 +62,12 @@ Flash 白牌由 Server 授權的隱藏牌資料與 Renderer 顯示狀態控制�
 `cards/skill_faces/skill_01.png`–`skill_25.png` 是完整牌面參考；目前正式持有牌 Renderer 使用共用空白金／銀框與 Skill Registry 動態繪製名稱及星數，避免圖片文字與正式資料不一致。01–13 暫用金框、14–25 暫用銀框只屬於 presentation mapping。未授權技能資訊一律使用 `skill_back_neutral.png`，不得以金銀牌背洩漏秘密類別。
 
 Phase 8F.2E 的共用 `skill_card_rect()`／`fit_skill_card_rect()` 會讓實際繪製範圍與點擊範圍保持相同 4:5 比例；卡框以 contain 顯示，名稱由 Registry 動態換行，星星依卡片寬度縮放。Phase 8F.2F 的 `Button` 分為 `decorative`、`standard`、`compact` 三種 style；只有大型主選單按鈕使用 nine-slice 素材，小型控制項使用向量背景與獨立文字安全區，避免大型裝飾被縮小後遮住字，並保留透明圓角外側。牌桌右上角資訊也依實際卡片底部與字型行高安排，不在固定同一座標堆疊文字。
+
+Phase 8F.4 的技能回饋使用 `SkillFeedbackState` 及既有 `PlayerView` 欄位，
+不要求新的技能圖片。公開／已授權事件可使用 `skill_feedback.01`–
+`skill_feedback.25` 作為未來專屬演出掛點；目前 fallback 是 Registry 動態
+功能牌與非阻塞文字／脈衝。任何未授權牌面、Flash token 或秘密 trap 參數都
+不得透過素材或動畫推導。必要操作提示、技能紀錄與持續 badge 不依賴圖片存在。
 
 ## 功能牌插圖
 

@@ -10,7 +10,7 @@ core and later packaging/deployment phases must not be implemented prematurely.
 
 ## Current Development Phase
 
-Phase 0, Phase 1A, Phase 1B, Phase 1C, Phase 2, Phase 3, Phase 4A, Phase 4B, Phase 4C, Phase 5, Phase 5.1, Phase 5.2, Phase 5.3, Phase 6A, Phase 6B, Phase 7A-1, Phase 7A-2, Phase 7B-1, Phase 7B-2, Phase 7C, Phase 7D, Phase 8A, Phase 8A.1, Phase 8B, Phase 8C, Phase 8C.1, Phase 8D, Phase 8E, Phase 8F.1, Phase 8F.1.1, Phase 8F.1.2, Phase 8F.1.3, Phase 8F.1.4, Phase 8F.1.5, Phase 8F.1.6, Phase 8F.1.7, Phase 8F.1.8, Phase 8F.1.9, Phase 8F.1.10, Phase 8F.1.11, Phase 8F.1.12, Phase 8G.1, Phase 8G.2–8G.3, Phase 8F.2B–8F.2D/8F.3A–8F.3B, Phase 8F.2E, and Phase 8F.2F are implemented. Phase 9 and later work have not started:
+Phase 0, Phase 1A, Phase 1B, Phase 1C, Phase 2, Phase 3, Phase 4A, Phase 4B, Phase 4C, Phase 5, Phase 5.1, Phase 5.2, Phase 5.3, Phase 6A, Phase 6B, Phase 7A-1, Phase 7A-2, Phase 7B-1, Phase 7B-2, Phase 7C, Phase 7D, Phase 8A, Phase 8A.1, Phase 8B, Phase 8C, Phase 8C.1, Phase 8D, Phase 8E, Phase 8F.1, Phase 8F.1.1, Phase 8F.1.2, Phase 8F.1.3, Phase 8F.1.4, Phase 8F.1.5, Phase 8F.1.6, Phase 8F.1.7, Phase 8F.1.8, Phase 8F.1.9, Phase 8F.1.10, Phase 8F.1.11, Phase 8F.1.12, Phase 8G.1, Phase 8G.2–8G.3, Phase 8F.2B–8F.2D/8F.3A–8F.3B, Phase 8F.2E, Phase 8F.2F, Phase 8F.4, Phase 8F.4.1, Phase 8H, and Phase 8H.1 are implemented. Phase 9 and later work have not started:
 
 - Phase 0: repository baseline, requirements/runtime check, and documentation.
 - Phase 1A: deal reset, 52-card integrity checks, injectable randomness, and
@@ -205,6 +205,31 @@ Phase 0, Phase 1A, Phase 1B, Phase 1C, Phase 2, Phase 3, Phase 4A, Phase 4B, Pha
   styles, enlarges readable bidding controls, rebalances main-menu spacing,
   and removes out-of-phase central trick prompts. Added GUI renderer and
   screenshot regression coverage; no game rule or protocol changes.
+- Phase 8F.4: expands the existing Skill Feedback presentation layer with an
+  authorized PlayerView-derived skill state, persistent player-facing
+  operation guidance, ROOM public progress, authorized target highlighting,
+  bounded public/private skill history, and Registry-backed short skill-card
+  activation feedback. Normal/Fast/Off animation modes remain non-blocking;
+  no gameplay rule, Action, TCP field, secret-data boundary, or second state
+  store was added. Fixture artifacts are under `artifacts/phase8f4/`; real
+  TCP/desktop validation is reported separately from fixture previews.
+- Phase 8F.4.1: fixes shared skill/bidding modal close paths and Esc priority,
+  blocks modal click-through without clearing presentation selection, and adds
+  PlayerView-authorized current/highest bidding, per-player recent bids,
+  complete bidding history, and Server-projected `legal_bids` button states.
+  It does not change game rules, skill effects, scoring, Action types, or the
+  Server-authoritative boundary. Fixture/TCP screenshot evidence is under
+  `artifacts/phase8f41/`.
+- Phase 8H: performed release-readiness, real TCP/Bot stress, controlled
+  one-way GUI delivery-delay, formal-menu/session, resource, and Windows
+  pre-packaging audits. No Windows EXE, network redesign, rule change, or
+  specialized skill media was added.
+- Phase 8H.1: fixed the real-TCP GUI acceptance driver using request-aware
+  pending, post-poll authorized View synchronization, monotonic dirty-frame
+  rendering, measured animation delta, and bounded rejection recovery. Added
+  frame-budget/request-identity regressions. Final acceptance is 20/20
+  historical groups, 506 passed twice, 5/5 no-skill stress and 5/5 skills
+  stress; no game rules, protocol fields, or PlayerView boundaries changed.
 
 Current boundaries:
 
@@ -373,7 +398,18 @@ API and per-player View; cross-computer LAN validation remains deferred.
 42. Phase 8F.2F: public-information spacing, button style tiers, compact
   bidding controls, transparent button silhouettes, menu spacing, and GUI
   renderer regression coverage (implemented; not committed).
-43. Phase 9: packaging, cross-computer LAN playtest, balancing, and polish.
+43. Phase 8F.4: authorized skill feedback state, persistent operation guidance,
+    ROOM progress, skill event history, activation card feedback, and GUI
+    regression coverage (implemented; not committed).
+44. Phase 8F.4.1: modal interaction fixes, authorized bidding feedback, legal
+    bid presentation, Pygame Event Queue coverage, and GUI/TCP regression
+    coverage (implemented; not committed).
+45. Phase 8H: release-readiness, TCP/Bot stress, GUI/session audit, controlled
+  latency, and Windows pre-packaging audit (implemented).
+46. Phase 8H.1: GUI/TCP acceptance stability, measured draw profiling,
+  request-aware test synchronization, and final regression audit (implemented;
+  no rules, protocol, or network architecture changes).
+47. Phase 9: packaging, cross-computer LAN playtest, balancing, and polish.
 
 Do not implement later phases prematurely. V4.1 rules marked as pending
 confirmation must remain pending; do not silently turn recommendations into

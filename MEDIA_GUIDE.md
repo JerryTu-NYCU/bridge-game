@@ -57,6 +57,10 @@ Server 可以繼續推進，GUI 不延遲發牌、不改 RNG、不新增牌、�
 或在 media manager 增加影片／序列播放器；不得由 Renderer 讀取完整 GameState，
 也不得自行下載或生成第三方動漫素材。任何新素材需先提供來源與授權說明。
 
+Phase 8F.4 只建立 `skill_feedback.{number:02d}` 的未來素材掛點，暫時使用
+Skill Registry 動態卡面與程式繪製提示，不搜尋或下載第三方素材。必要操作
+提示、結果通知、技能紀錄與持續 badge 不依賴技能專屬媒體。
+
 ## 驗收與來源
 
 ```bash
@@ -67,6 +71,7 @@ git diff --check
 
 資源預覽與正式美術／媒體 Renderer 截圖存於 `artifacts/phase8f2_media/`；
 Phase 8F.2E 的版面回歸截圖存於 `artifacts/phase8f2e/`；Phase 8F.2F 的
-按鈕樣式、公開資訊與叫牌可讀性截圖存於 `artifacts/phase8f2f/`。本階段使用者
+按鈕樣式、公開資訊與叫牌可讀性截圖存於 `artifacts/phase8f2f/`；Phase 8F.4
+技能回饋、ROOM 操作引導與持續狀態預覽存於 `artifacts/phase8f4/`。本階段使用者
 提供的 `art_import_v2` 包含 AI 生成背景、程式／合成卡牌與音訊；其 README 的
 預覽圖片與 `deal_preview.mp4` 是參考，不被宣稱為正式遊戲畫面或 runtime 動畫。

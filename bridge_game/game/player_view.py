@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from decimal import Decimal
 
 from bridge_game.game.rules import can_play_card
+from bridge_game.game.bid import Bid, Strain
 from bridge_game.game.serialization import (
     bid_to_dict,
     card_to_dict,
@@ -68,6 +69,9 @@ class PlayerView:
     hand_display_shuffled: bool = False
     flash_active: bool = False
     winner_eligible_player_ids: tuple = ()
+    # Server-authorized combinations for the current bidding window.  This is
+    # deliberately a view projection, not a client-side legality rule.
+    legal_bids: tuple = ()
 
     def to_dict(self):
         return {
@@ -119,6 +123,7 @@ class PlayerView:
             "hand_display_shuffled": self.hand_display_shuffled,
             "flash_active": self.flash_active,
             "winner_eligible_player_ids": list(self.winner_eligible_player_ids),
+            "legal_bids": list(self.legal_bids),
         }
 
     def to_json(self):
@@ -217,6 +222,7 @@ def build_player_view(engine, player_id, include_events=False):
     }
     legal_actions = ()
     legal_cards = ()
+    legal_bids = ()
     if current_player is player:
         if engine.phase.value in {"bidding", "before_bid"}:
             # BEFORE_BID is an authorized pre-action window.  The server still
@@ -224,6 +230,17 @@ def build_player_view(engine, player_id, include_events=False):
             # exposing the normal bid choices lets a GUI collect one intent
             # and submit the two requests in order without guessing rules.
             legal_actions = ("BID", "PASS")
+            if engine.bidding is not None:
+                highest = engine.bidding.highest_bid
+                legal_bids = tuple(
+                    {
+                        "level": level,
+                        "strain": strain_to_value(strain),
+                    }
+                    for level in range(1, 8)
+                    for strain in Strain
+                    if highest is None or highest < Bid(level, strain)
+                )
         elif engine.phase.value == "player_turn" and current_round is not None:
             legal_actions = (
                 ("REPLAY_CARD",)
@@ -472,4 +489,5 @@ def build_player_view(engine, player_id, include_events=False):
         hand_display_shuffled=bool(skill_view.get("hand_display_shuffled", False)),
         flash_active=flash_active,
         winner_eligible_player_ids=winner_eligible,
+        legal_bids=tuple(legal_bids),
     )

@@ -35,13 +35,21 @@ from bridge_game.gui.animations import (
     PulseAnimation,
     TrickCollectionMotion,
 )
-from bridge_game.gui.skill_feedback import SKILL_FEEDBACK_SPECS, safe_event_text
+from bridge_game.gui.skill_feedback import (
+    SKILL_FEEDBACK_SPECS,
+    SkillFeedbackState,
+    build_skill_feedback,
+    event_feedback_text,
+    skill_card_for_event,
+    safe_event_text,
+)
 
 
 PHASE_NAMES = {
     "skill_selection": "功能牌三選一",
     "bidding": "叫牌",
     "before_bid": "叫牌前技能",
+    "pre_bidding": "叫牌前",
     "post_bidding": "合約後技能",
     "before_play": "出牌前技能",
     "player_turn": "出牌",
@@ -80,6 +88,10 @@ class TableScene:
         self.pending = False
         self.history_open = False
         self.history_scroll = 0
+        self.skill_log_open = False
+        self.skill_log_scroll = 0
+        self.bidding_history_open = False
+        self.bidding_history_scroll = 0
         self.result_open = False
         self.private_query_open = False
         self._info_buttons = {}
@@ -98,6 +110,7 @@ class TableScene:
         self._pile_rects = {}
         self.expanded_pile_player_id = None
         self._seen_event_ids = set()
+        self._skill_event_log = []
         # Short-lived announcements and long-lived status are separate. A
         # later PlayerView must not erase a status it still authorizes.
         self._persistent_statuses = {}
@@ -111,6 +124,7 @@ class TableScene:
         self.audio = None
         self._seen_deal_events = set()
         self._pending_deal_events = {}
+        self.feedback_state = SkillFeedbackState()
 
     def set_audio(self, audio):
         """Inject the optional presentation audio service."""
@@ -123,6 +137,8 @@ class TableScene:
     def set_view(self, view):
         previous = self.view_model.raw if self.view_model is not None else None
         self.view_model = GuiViewModel.from_player_view(view)
+        self.feedback_state = build_skill_feedback(self.view_model.raw)
+        self._sync_skill_event_log(self.view_model.raw)
         if self._pending_deal_events:
             pending = tuple(self._pending_deal_events.values())
             self._pending_deal_events.clear()
@@ -250,11 +266,12 @@ class TableScene:
         if event_key in self._seen_event_ids:
             return False
         self._seen_event_ids.add(event_key)
+        self._append_skill_event(event)
         event_type = event.get("event_type")
         if event_type in {"ROUND_STARTED", "SKILL_SELECTION_FINISHED", "CARDS_REDEALT"}:
             self._maybe_start_deal_animation(event)
         private_query_text = self._record_private_query_event(event)
-        text = private_query_text or safe_event_text(event)
+        text = private_query_text or event_feedback_text(event, self.view_model.raw if self.view_model else {})
         if text:
             event_type = event.get("event_type")
             payload = event.get("payload") or {}
@@ -286,6 +303,7 @@ class TableScene:
                     duration=duration,
                     highlight_rect=TABLE if (event_type and event_type.startswith("SKILL_")) or event_type == "CARD_RETRACTED" else None,
                     y=84 + lane * 40,
+                    skill_card=skill_card_for_event(event),
                 ),
                 group="notification",
             )
@@ -305,6 +323,38 @@ class TableScene:
         elif event_type == "TRICK_COMPLETED" and self.audio is not None:
             self.audio.play_sfx("audio.sfx.trick_collect", min_interval=0.15)
         return True
+
+    def _event_log_key(self, event):
+        return (
+            event.get("event_id"),
+            event.get("event_type"),
+            json.dumps(event.get("payload") or {}, sort_keys=True, default=str),
+        )
+
+    def _append_skill_event(self, event, visibility=None):
+        """Keep a bounded, authorized review log separate from animations."""
+        event = dict(event or {})
+        event_type = str(event.get("event_type", ""))
+        if not (event_type.startswith("SKILL_") or event_type in {"CARD_RETRACTED", "TRICK_COMPLETED", "ROUND_COMPLETED"}):
+            return
+        key = self._event_log_key(event)
+        if any(item["key"] == key for item in self._skill_event_log):
+            return
+        self._skill_event_log.append({
+            "key": key,
+            "visibility": visibility or event.get("visibility", "public"),
+            "event": event,
+        })
+        self._skill_event_log = self._skill_event_log[-24:]
+
+    def _sync_skill_event_log(self, raw):
+        raw = raw or {}
+        for event in raw.get("public_events") or ():
+            self._append_skill_event(event, "public")
+        for event in raw.get("private_events") or ():
+            self._append_skill_event(event, "private")
+        for event in raw.get("private_skill_events") or ():
+            self._append_skill_event(event, "private")
 
     def _maybe_start_deal_animation(self, event):
         """Start one visual deal only for an authoritative deal event.
@@ -742,22 +792,31 @@ class TableScene:
         """Return presentation intents; the network adapter submits actions."""
         if not self.view_model:
             return None
-        if self.pending and pressed:
+        if self.pending and pressed and not self._local_overlay_open():
             return None
         self.update_hover(logical_point)
         if pressed:
             for name, button in self._modal_buttons.items():
                 if button.contains(logical_point) and button.enabled:
                     self._play_button_sound()
-                    if name == "close_history":
-                        self.history_open = False
-                    elif name == "close_pile":
-                        self.expanded_pile_player_id = None
-                    elif name == "close_result":
-                        self.result_open = False
-                    elif name == "close_private_query":
-                        self.private_query_open = False
+                    self._close_local_overlay(name)
                     return {"type": "LOCAL_PANEL", "panel": name}
+            if self._local_overlay_open():
+                # The log/history controls remain addressable while the
+                # modal is open so clicking the same entry button is a true
+                # toggle.  No event is allowed to reach cards underneath the
+                # overlay.
+                for name in ("skill_log", "bidding_history"):
+                    button = self._info_buttons.get(name)
+                    if button and button.contains(logical_point) and button.enabled:
+                        self._play_button_sound()
+                        self._close_local_overlay(name)
+                        return {"type": "LOCAL_PANEL", "panel": name}
+                if not self._modal_rect().collidepoint(logical_point):
+                    self._play_button_sound()
+                    self._close_local_overlay("close_overlay")
+                    return {"type": "LOCAL_PANEL", "panel": "close_overlay"}
+                return None
             for name, button in self._info_buttons.items():
                 if button.contains(logical_point) and button.enabled:
                     self._play_button_sound()
@@ -769,6 +828,10 @@ class TableScene:
                         self.result_open = True
                     elif name == "private_query":
                         self.private_query_open = True
+                    elif name == "skill_log":
+                        self.skill_log_open = not self.skill_log_open
+                    elif name == "bidding_history":
+                        self.bidding_history_open = not self.bidding_history_open
                     return {"type": "LOCAL_PANEL", "panel": name}
             if self.modal:
                 intent = self._handle_modal_click(logical_point)
@@ -899,6 +962,12 @@ class TableScene:
         if self.history_open:
             self.history_scroll = max(0, self.history_scroll - int(amount))
             return True
+        if self.skill_log_open:
+            self.skill_log_scroll = max(0, self.skill_log_scroll - int(amount))
+            return True
+        if self.bidding_history_open:
+            self.bidding_history_scroll = max(0, self.bidding_history_scroll - int(amount))
+            return True
         if self.pygame.Rect(SKILLS).collidepoint(logical_point):
             count = len(self.view_model.skill_cards) if self.view_model else 0
             self.skill_scroll = max(0, min(max(0, count - 3), self.skill_scroll - int(amount)))
@@ -996,6 +1065,9 @@ class TableScene:
 
     def handle_key(self, key):
         """Handle editing keys and return a submit intent on Enter."""
+        if key == self.pygame.K_ESCAPE and self._local_overlay_open():
+            self._close_local_overlay("close_overlay")
+            return {"type": "LOCAL_PANEL", "panel": "close_overlay"}
         if key == self.pygame.K_BACKSPACE:
             self.command_text = self.command_text[:-1]
         elif key in {self.pygame.K_RETURN, self.pygame.K_KP_ENTER}:
@@ -1004,6 +1076,40 @@ class TableScene:
             self.command_text = ""
             return {"type": "CLEAR_COMMAND"}
         return None
+
+    def _local_overlay_open(self):
+        return bool(
+            self.history_open
+            or self.skill_log_open
+            or self.bidding_history_open
+            or self.expanded_pile_player_id is not None
+            or self.result_open
+            or self.private_query_open
+        )
+
+    def _modal_rect(self):
+        return self.pygame.Rect(210, 80, 860, 560)
+
+    def _close_local_overlay(self, reason="close_overlay"):
+        if reason in {"close_history", "history"}:
+            self.history_open = False
+        elif reason in {"close_skill_log", "skill_log"}:
+            self.skill_log_open = False
+        elif reason in {"close_bidding_history", "bidding_history"}:
+            self.bidding_history_open = False
+        elif reason in {"close_pile", "pile_detail"}:
+            self.expanded_pile_player_id = None
+        elif reason in {"close_result", "result"}:
+            self.result_open = False
+        elif reason in {"close_private_query", "private_query"}:
+            self.private_query_open = False
+        else:
+            self.history_open = False
+            self.skill_log_open = False
+            self.bidding_history_open = False
+            self.expanded_pile_player_id = None
+            self.result_open = False
+            self.private_query_open = False
 
     def set_action_status(self, text):
         self.action_status = str(text or "")
@@ -1066,20 +1172,33 @@ class TableScene:
         contract_trump = _suit_label(contract.get("original_trump"))
         actual_trump = _suit_label(current.get("actual_trump", current.get("trump")))
         info_font = self.fonts.get(11)
-        draw_text(
-            surface, self.pygame,
-            ellipsize(
-                info_font,
+        bidding_phase = raw.get("current_phase") in {"pre_bidding", "bidding", "before_bid"}
+        if bidding_phase:
+            highest = _highest_bid(raw)
+            current_bid = _bid_text(highest["bid"]) if highest else "尚無"
+            bidder = _player_name(raw, highest["player_id"]) if highest else "-"
+            actor = _player_name(raw, raw.get("current_player_id"))
+            bid_line = f"當前叫牌：{current_bid}    叫牌者：{bidder}    目前行動：{actor}"
+            draw_text(
+                surface, self.pygame, ellipsize(info_font, bid_line, text_width),
+                rect.x, rect.y + 29, self.theme, 11, color=self.theme.gold,
+                bold=True,
+            )
+            contract_line = f"合約：尚未成立    叫牌階段：{phase}"
+        else:
+            contract_line = (
                 f"合約：{contract_text}    莊家：{_player_name(raw, contract.get('bidder_id'))}    "
-                f"合約王牌：{contract_trump}    本墩王牌：{actual_trump}",
-                text_width,
-            ),
-            rect.x, rect.y + 29, self.theme, 11, color=self.theme.cream,
+                f"合約王牌：{contract_trump}    本墩王牌：{actual_trump}"
+            )
+        draw_text(
+            surface, self.pygame, ellipsize(info_font, contract_line, text_width),
+            rect.x, rect.y + 50 if bidding_phase else rect.y + 29,
+            self.theme, 11, color=self.theme.cream,
         )
         draw_text(
             surface, self.pygame,
             ellipsize(info_font, f"首引：{_suit_label(current.get('lead_suit'))}    階段：{phase}", text_width),
-            rect.x, rect.y + 72, self.theme, 11, color=self.theme.muted,
+            rect.x, rect.y + (72 if bidding_phase else 72), self.theme, 11, color=self.theme.muted,
         )
         draw_text(
             surface, self.pygame,
@@ -1201,9 +1320,11 @@ class TableScene:
             self.modal and self.modal.get("kind") in {"target", "target_card"}
             and player.get("player_id") in self.modal.get("targets", {})
         )
+        affected = player.get("player_id") in self.feedback_state.target_player_ids
         selected_target = player.get("player_id") == self.selected_target
         border = (
             self.theme.gold if selected_target else self.theme.blue if targetable
+            else self.theme.warning if affected
             else self.theme.gold if active else self.theme.green if eligible else self.theme.border
         )
         # Player identity is an anchored tabletop label, not a fourth set of
@@ -1251,10 +1372,21 @@ class TableScene:
             team_x = rect.x + 33
         draw_text(surface, self.pygame, seat_team, team_x, rect.y + 29, self.theme, 10, color=self.theme.muted)
         draw_text(surface, self.pygame, stats, rect.x + 8, rect.y + 44, self.theme, 10, color=self.theme.muted)
+        if raw.get("current_phase") in {"pre_bidding", "bidding", "before_bid"}:
+            latest = _latest_bid(raw, player.get("player_id"))
+            bid_label = _bid_text(latest["bid"]) if latest else "尚未叫牌"
+            draw_text(
+                surface, self.pygame, f"最近叫牌：{bid_label}",
+                rect.x + 8, rect.y + 57, self.theme, 10,
+                color=self.theme.gold if latest and latest.get("bid") else self.theme.muted,
+                bold=bool(latest and latest.get("bid")),
+            )
         if player.get("player_id") == raw.get("player_id") and vm.history_access:
             draw_text(surface, self.pygame, "牌海查看權限", rect.right - 88, rect.y + 29, self.theme, 9, color=self.theme.green)
         if eligible:
             draw_text(surface, self.pygame, "✓", rect.right - 20, rect.y + 7, self.theme, 14, color=self.theme.green, bold=True)
+        if affected and not targetable:
+            draw_text(surface, self.pygame, "受影響", rect.right - 48, rect.y + 29, self.theme, 9, color=self.theme.warning, bold=True)
 
     def _draw_trick(self, surface, vm, table_rect):
         current = vm.current_trick or {}
@@ -1416,6 +1548,21 @@ class TableScene:
             font = self.fonts.get(9)
             draw_text(surface, self.pygame, ellipsize(font, text, rect.width), rect.x, y, self.theme, 9, color=self.theme.muted)
             y += font.get_linesize() + 1
+        bidding_phase = raw.get("current_phase") in {"pre_bidding", "bidding", "before_bid"}
+        if bidding_phase or raw.get("bidding_history"):
+            bid_button = Button(
+                self.pygame.Rect(rect.x, rect.bottom - 25, 100, 22),
+                "叫牌紀錄", enabled=True, style="compact",
+            )
+            bid_button.draw(surface, self.pygame, self.fonts.get(10), self.theme)
+            self._info_buttons["bidding_history"] = bid_button
+        if vm.raw.get("skills_enabled") or self._skill_event_log:
+            log_button = Button(
+                self.pygame.Rect(rect.right - 100, rect.bottom - 25, 100, 22),
+                "技能紀錄", enabled=True, style="compact",
+            )
+            log_button.draw(surface, self.pygame, self.fonts.get(10), self.theme)
+            self._info_buttons["skill_log"] = log_button
         if vm.raw.get("private_trick_history"):
             button = Button(self.pygame.Rect(rect.x, rect.bottom + 6, 122, 24), "查看私人牌海", enabled=True, style="standard")
             button.draw(surface, self.pygame, self.fonts.get(11), self.theme)
@@ -1467,6 +1614,10 @@ class TableScene:
         self._modal_buttons = {}
         if self.history_open:
             self._draw_history_modal(surface, vm)
+        elif self.skill_log_open:
+            self._draw_skill_log_modal(surface, vm)
+        elif self.bidding_history_open:
+            self._draw_bidding_history_modal(surface, vm)
         elif self.expanded_pile_player_id is not None:
             self._draw_pile_detail_modal(surface, vm)
         elif getattr(self, "result_open", False):
@@ -1480,12 +1631,47 @@ class TableScene:
         overlay = self.pygame.Surface(surface.get_size(), self.pygame.SRCALPHA)
         overlay.fill((0, 0, 0, 125))
         surface.blit(overlay, (0, 0))
-        rect = self.pygame.Rect(210, 80, 860, 560)
+        rect = self._modal_rect()
         draw_panel(surface, self.pygame, rect, self.theme, title=title, accent=self.theme.gold)
-        close = Button(self.pygame.Rect(rect.right - 130, rect.y + 10, 110, 28), "關閉", enabled=True)
+        close = Button(self.pygame.Rect(rect.right - 52, rect.y + 10, 36, 28), "×", enabled=True, style="compact")
         close.draw(surface, self.pygame, self.fonts.get(11), self.theme)
         self._modal_buttons[close_key or ("close_history" if title == "本輪私人牌海" else "close_result")] = close
         return rect
+
+    def _draw_skill_log_modal(self, surface, vm):
+        """Show a reviewable event list without occupying the tabletop."""
+        rect = self._modal_frame(surface, "功能牌／事件紀錄", close_key="close_skill_log")
+        entries = list(reversed(self._skill_event_log))
+        visible = entries[self.skill_log_scroll:self.skill_log_scroll + 9]
+        y = rect.y + 55
+        for item in visible:
+            event = item["event"]
+            text = event_feedback_text(event, vm.raw) or safe_event_text(event) or "授權事件"
+            visibility = "公開" if item["visibility"] == "public" else "私人"
+            draw_wrapped_text(
+                surface, self.pygame, f"[{visibility}] {text}",
+                self.pygame.Rect(rect.x + 20, y, rect.width - 40, 42),
+                self.theme, 13, color=self.theme.cream,
+            )
+            y += 48
+        if not visible:
+            draw_text(surface, self.pygame, "目前沒有可查看的功能牌紀錄。", rect.x + 20, y, self.theme, 14, color=self.theme.muted)
+        draw_text(surface, self.pygame, "只顯示這個 PlayerView 被授權收到的公開／私人事件。", rect.x + 20, rect.bottom - 35, self.theme, 11, color=self.theme.muted)
+
+    def _draw_bidding_history_modal(self, surface, vm):
+        rect = self._modal_frame(surface, "完整叫牌紀錄", close_key="close_bidding_history")
+        history = list(vm.raw.get("bidding_history") or ())
+        visible = history[self.bidding_history_scroll:self.bidding_history_scroll + 12]
+        y = rect.y + 58
+        if not visible:
+            draw_text(surface, self.pygame, "本輪尚無叫牌紀錄。", rect.x + 20, y, self.theme, 14, color=self.theme.muted)
+        for index, item in enumerate(visible, start=self.bidding_history_scroll + 1):
+            player_id = item.get("player_id")
+            bid = item.get("bid")
+            line = f"{index:>2}. {_player_name(vm.raw, player_id)}：{_bid_text(bid)}"
+            draw_text(surface, self.pygame, line, rect.x + 28, y, self.theme, 14, color=self.theme.cream)
+            y += 34
+        draw_text(surface, self.pygame, "叫牌順序與 Pass 均來自 Server 授權的 PlayerView。", rect.x + 20, rect.bottom - 35, self.theme, 11, color=self.theme.muted)
 
     def _draw_history_modal(self, surface, vm):
         rect = self._modal_frame(surface, "本輪私人牌海")
@@ -1580,15 +1766,27 @@ class TableScene:
             own_window = window.get("player_id") == vm.raw.get("player_id")
         skill_phase = window.get("phase")
         rect = self.pygame.Rect(OPERATION)
+        feedback = self.feedback_state
         prompt = "處理中…" if self.pending else self._prompt(vm, own_window)
+        if not self.pending and feedback.action_required and (
+            feedback.action_kind != "play" or feedback.skill_number in {2, 3, 21}
+        ):
+            prompt = feedback.message
+        elif not self.pending and feedback.waiting_for_others and window:
+            prompt = feedback.message
         prompt_color = self.theme.warning if self.pending else (self.theme.cream if own_window else self.theme.muted)
         draw_text(surface, self.pygame, ellipsize(self.fonts.get(12, bold=True), prompt, rect.width), rect.x, rect.y, self.theme, 12, color=prompt_color, bold=True)
         y = rect.y + 23
+        # Keep the established control geometry stable.  The primary
+        # instruction is in ``prompt`` and ROOM's selection counter is drawn
+        # below; the full explanatory detail remains available in the
+        # authorized feedback state and skill log without pushing buttons over
+        # the hand/skill hit regions.
         if own_window and phase in {"bidding", "BEFORE_BID", "before_bid"}:
             self._draw_bid_controls(surface, vm, rect, y)
         elif own_window and window.get("phase") == "SKILL_EXCHANGE":
             count = int(window.get("choice_count", 0))
-            draw_text(surface, self.pygame, f"交換 {len(self.selected_cards)}/{count} 張", rect.x, y, self.theme, 10, color=self.theme.warning)
+            draw_text(surface, self.pygame, f"已選擇 {len(self.selected_cards)}/{count} 張", rect.x, y, self.theme, 10, color=self.theme.warning)
             y += 19
             button_width = (rect.width - 8) // 2
             self._add_button(surface, rect, "confirm_exchange", "確認交換", y, len(self.selected_cards) == count and "SUBMIT_SECRET_CHOICE" in vm.raw.get("skill_actions", ()), button_width, rect.x)
@@ -1632,6 +1830,11 @@ class TableScene:
         return value
 
     def _prompt(self, vm, own_window):
+        feedback = self.feedback_state
+        if feedback.message and own_window and (
+            feedback.action_kind != "play" or feedback.skill_number in {2, 3, 21}
+        ):
+            return feedback.message
         if not own_window:
             return "等待其他玩家…"
         phase = vm.raw.get("current_phase")
@@ -1661,10 +1864,19 @@ class TableScene:
 
     def _draw_bid_controls(self, surface, vm, rect, y):
         legal = "BID" in vm.raw.get("legal_actions", ())
+        authorized = vm.raw.get("legal_bids")
+        legal_keys = {
+            (int(item.get("level")), item.get("strain"))
+            for item in authorized or ()
+            if item.get("level") is not None and item.get("strain") is not None
+        }
         small = 28
         for index, level in enumerate(range(1, 8)):
+            level_enabled = legal and (
+                not authorized or any(key[0] == level for key in legal_keys)
+            )
             self._add_button(
-                surface, rect, f"bid_level:{level}", str(level), y, legal,
+                surface, rect, f"bid_level:{level}", str(level), y, level_enabled,
                 small, rect.x + index * 30, font_size=15, height=28,
                 selected=self.selected_parameters.get("level") == level,
             )
@@ -1672,17 +1884,37 @@ class TableScene:
         strains = (("clubs", "♣"), ("diamonds", "♦"), ("hearts", "♥"), ("spades", "♠"), ("no_trump", "NT"))
         width = (rect.width - 16) // 5
         for index, (key, label) in enumerate(strains):
+            selected_level = self.selected_parameters.get("level")
+            strain_enabled = legal and (
+                not authorized
+                or any(
+                    strain == key and (
+                        selected_level is None or level == selected_level
+                    )
+                    for level, strain in legal_keys
+                )
+            )
             self._add_button(
-                surface, rect, f"bid_strain:{key}", label, y, legal,
+                surface, rect, f"bid_strain:{key}", label, y, strain_enabled,
                 width, rect.x + index * (width + 4), font_size=14, height=28,
                 selected=self.selected_parameters.get("strain") == key,
             )
         y += 32
-        contract = f"{self.selected_parameters.get('level', '–')} {self.selected_parameters.get('strain', '–')}"
+        selected = None
+        if self.selected_parameters.get("level") and self.selected_parameters.get("strain"):
+            selected = {
+                "level": self.selected_parameters["level"],
+                "strain": self.selected_parameters["strain"],
+            }
+        contract = _bid_text(selected) if selected else "–"
+        selected_is_legal = selected is not None and (
+            not authorized
+            or (selected["level"], selected["strain"]) in legal_keys
+        )
         draw_text(surface, self.pygame, f"合約：{contract}", rect.x, y, self.theme, 12, color=self.theme.muted)
         y += 22
         button_width = (rect.width - 8) // 2
-        self._add_button(surface, rect, "confirm_bid", "確認", y, legal and all(key in self.selected_parameters for key in ("level", "strain")), button_width, rect.x, font_size=12, height=28)
+        self._add_button(surface, rect, "confirm_bid", "確認", y, legal and selected_is_legal, button_width, rect.x, font_size=12, height=28)
         self._add_button(surface, rect, "pass", "Pass", y, "PASS" in vm.raw.get("legal_actions", ()), button_width, rect.x + button_width + 8, font_size=12, height=28)
 
     def _draw_skill_controls(self, surface, vm, rect, y):
@@ -1751,6 +1983,27 @@ def _player_name(view, player_id):
         if player.get("player_id") == player_id:
             return player.get("name", str(player_id))
     return str(player_id)
+
+
+def _bid_text(bid):
+    """Format one authorized bid, preserving Pass as a history entry."""
+    if not bid:
+        return "Pass"
+    return f"{bid.get('level', '?')} {_strain_label(bid.get('strain'))}"
+
+
+def _latest_bid(view, player_id):
+    for item in reversed(tuple(view.get("bidding_history") or ())):
+        if item.get("player_id") == player_id:
+            return item
+    return None
+
+
+def _highest_bid(view):
+    for item in reversed(tuple(view.get("bidding_history") or ())):
+        if item.get("bid"):
+            return item
+    return None
 
 
 def _team_name(view, team_id):
