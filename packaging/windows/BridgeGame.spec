@@ -73,9 +73,8 @@ pyz = PYZ(analysis.pure)
 exe = EXE(
     pyz,
     analysis.scripts,
-    analysis.binaries,
-    analysis.datas,
     [],
+    exclude_binaries=True,
     name="BridgeGame",
     debug=False,
     bootloader_ignore_signals=False,

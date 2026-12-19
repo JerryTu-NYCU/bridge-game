@@ -36,6 +36,10 @@ def test_specs_map_each_asset_to_the_runtime_assets_directory():
         assert "*collect_asset_files(ASSET_ROOT)" in spec
 
 
+def test_windows_spec_uses_collect_for_the_onedir_bundle():
+    assert "analysis.scripts,\n    [],\n    exclude_binaries=True," in WINDOWS_SPEC
+
+
 def test_native_build_scripts_fail_before_followup_steps():
     assert "$ErrorActionPreference = \"Stop\"" in WINDOWS_BUILD
     assert "if ($LASTEXITCODE -ne 0)" in WINDOWS_BUILD
