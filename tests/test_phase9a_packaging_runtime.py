@@ -5,6 +5,7 @@ import os
 from types import SimpleNamespace
 
 from bridge_game.gui.assets import default_asset_root
+from bridge_game.gui import platform_paths
 from bridge_game.gui.logging_support import configure_gui_logging, default_log_path
 from bridge_game.gui.settings import default_settings_path
 from bridge_game.gui.theme import FontBook, resolve_font_path
@@ -26,26 +27,53 @@ def test_frozen_asset_root_supports_macos_contents_resources(monkeypatch, tmp_pa
     assert default_asset_root() == bundle / "Resources" / "assets"
 
 
-def test_windows_settings_and_log_paths_are_user_writable(monkeypatch, tmp_path):
-    monkeypatch.setattr("bridge_game.gui.settings.os", SimpleNamespace(name="nt", environ=os.environ))
-    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "LocalAppData"))
-    monkeypatch.delenv("BRIDGE_GAME_SETTINGS_PATH", raising=False)
-    assert default_settings_path() == tmp_path / "LocalAppData" / "bridge_game" / "settings.json"
+def _simulate_platform(monkeypatch, tmp_path, sys_platform, os_name):
+    monkeypatch.setattr(platform_paths, "sys", SimpleNamespace(platform=sys_platform))
+    monkeypatch.setattr(platform_paths, "os", SimpleNamespace(name=os_name, environ=os.environ))
+    monkeypatch.setattr(platform_paths.Path, "home", staticmethod(lambda: tmp_path))
+    for name in (
+        "BRIDGE_GAME_SETTINGS_PATH",
+        "LOCALAPPDATA",
+        "APPDATA",
+        "XDG_CONFIG_HOME",
+        "XDG_STATE_HOME",
+    ):
+        monkeypatch.delenv(name, raising=False)
 
-    monkeypatch.setattr("bridge_game.gui.logging_support.os", SimpleNamespace(name="nt", environ=os.environ))
+
+def test_windows_paths_ignore_a_linux_host(monkeypatch, tmp_path):
+    _simulate_platform(monkeypatch, tmp_path, "win32", "posix")
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "LocalAppData"))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "wrong-xdg-config"))
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "wrong-xdg-state"))
+    assert default_settings_path() == tmp_path / "LocalAppData" / "BridgeGame" / "settings.json"
     assert default_log_path() == tmp_path / "LocalAppData" / "BridgeGame" / "logs" / "bridge_game.log"
 
 
-def test_macos_settings_and_log_paths_use_library_directories(monkeypatch, tmp_path):
-    monkeypatch.setattr("bridge_game.gui.settings.sys", SimpleNamespace(platform="darwin"))
-    monkeypatch.setattr("bridge_game.gui.settings.Path.home", staticmethod(lambda: tmp_path))
-    monkeypatch.delenv("BRIDGE_GAME_SETTINGS_PATH", raising=False)
+def test_macos_paths_ignore_windows_environment(monkeypatch, tmp_path):
+    _simulate_platform(monkeypatch, tmp_path, "darwin", "nt")
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "wrong-localappdata"))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "wrong-xdg-config"))
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "wrong-xdg-state"))
     assert default_settings_path() == tmp_path / "Library" / "Application Support" / "BridgeGame" / "settings.json"
-
-    monkeypatch.setattr("bridge_game.gui.logging_support.sys", SimpleNamespace(platform="darwin"))
-    monkeypatch.setattr("bridge_game.gui.logging_support.Path.home", staticmethod(lambda: tmp_path))
     assert default_log_path() == tmp_path / "Library" / "Logs" / "BridgeGame" / "bridge_game.log"
+
+
+def test_linux_paths_ignore_windows_environment(monkeypatch, tmp_path):
+    _simulate_platform(monkeypatch, tmp_path, "linux", "nt")
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "wrong-localappdata"))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg-config"))
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "xdg-state"))
+    assert default_settings_path() == tmp_path / "xdg-config" / "bridge_game" / "settings.json"
+    assert default_log_path() == tmp_path / "xdg-state" / "bridge_game" / "logs" / "bridge_game.log"
+
+
+def test_explicit_settings_path_override_wins_on_every_platform(monkeypatch, tmp_path):
+    _simulate_platform(monkeypatch, tmp_path, "darwin", "nt")
+    explicit = tmp_path / "custom" / "settings.json"
+    monkeypatch.setenv("BRIDGE_GAME_SETTINGS_PATH", str(explicit))
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "wrong-localappdata"))
+    assert default_settings_path() == explicit
 
 
 def test_gui_logging_writes_outside_repository(tmp_path):

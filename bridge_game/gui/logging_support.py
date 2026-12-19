@@ -9,30 +9,13 @@ does not serialize game state, hands, skill cards, or opaque tokens.
 from __future__ import annotations
 
 import logging
-import os
 from pathlib import Path
 import sys
 
+from bridge_game.gui.platform_paths import default_log_path, is_windows, user_data_dir
 
-APP_DIRECTORY = "BridgeGame"
+
 LOG_FILENAME = "bridge_game.log"
-
-
-def user_data_dir() -> Path:
-    """Return the per-user writable directory used by the desktop client."""
-    if os.name == "nt":
-        root = os.environ.get("LOCALAPPDATA") or os.environ.get("APPDATA")
-        return Path(root) / APP_DIRECTORY if root else Path.home() / "AppData" / "Local" / APP_DIRECTORY
-    if sys.platform == "darwin":
-        return Path.home() / "Library" / "Application Support" / APP_DIRECTORY
-    root = os.environ.get("XDG_STATE_HOME") or os.environ.get("XDG_CONFIG_HOME")
-    return Path(root) / "bridge_game" if root else Path.home() / ".local" / "state" / "bridge_game"
-
-
-def default_log_path() -> Path:
-    if sys.platform == "darwin":
-        return Path.home() / "Library" / "Logs" / APP_DIRECTORY / LOG_FILENAME
-    return user_data_dir() / "logs" / LOG_FILENAME
 
 
 def configure_gui_logging(path: str | Path | None = None) -> Path | None:
@@ -65,7 +48,7 @@ def report_startup_error(error: BaseException, log_path: str | Path | None) -> N
     """Show a concise startup failure without exposing private game data."""
     location = str(log_path) if log_path else "無法建立錯誤紀錄檔"
     message = f"遊戲啟動失敗：{type(error).__name__}\n錯誤紀錄：{location}"
-    if os.name == "nt":
+    if is_windows():
         try:
             import ctypes
 

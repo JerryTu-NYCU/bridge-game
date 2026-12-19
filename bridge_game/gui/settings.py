@@ -9,8 +9,9 @@ from dataclasses import asdict, dataclass
 import json
 import os
 from pathlib import Path
-import sys
 import tempfile
+
+from bridge_game.gui.platform_paths import default_settings_path
 
 
 WINDOW_SIZES = ((1280, 720), (1600, 900), (1920, 1080))
@@ -65,21 +66,6 @@ class GuiSettings:
             port = 8765
         data["last_port"] = port if 1 <= port <= 65535 else 8765
         return GuiSettings(**data)
-
-
-def default_settings_path():
-    explicit = os.environ.get("BRIDGE_GAME_SETTINGS_PATH")
-    if explicit:
-        return Path(explicit)
-    if os.name == "nt":
-        root_value = os.environ.get("LOCALAPPDATA") or os.environ.get("APPDATA")
-        root = Path(root_value) if root_value else Path.home() / "AppData" / "Local"
-    elif sys.platform == "darwin":
-        root = Path.home() / "Library" / "Application Support"
-    else:
-        root = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config"))
-    app_directory = "BridgeGame" if sys.platform == "darwin" else "bridge_game"
-    return root / app_directory / "settings.json"
 
 
 class SettingsStore:
