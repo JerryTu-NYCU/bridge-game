@@ -190,3 +190,40 @@ The final local source-side check after the macOS frozen-resource fix reported
 Rerunning that exact node passed (`1 passed`), so no test was skipped, weakened,
 or changed. The full result remains a Linux/WSL source and localhost TCP result,
 not native Windows/macOS acceptance.
+
+## Phase 9A.5.1 native bundle evidence and current readiness
+
+The native build process has now been validated on GitHub-hosted standard
+runners. Detailed evidence, checksums, run links, and the manifest diagnosis
+are recorded in
+[`CROSS_PLATFORM_BUILD_REPORT.md`](CROSS_PLATFORM_BUILD_REPORT.md).
+
+The Windows diagnostic artifact proved that `Analysis.datas` and `COLLECT`
+were correct: PyInstaller placed the manifest and its 114 mapped assets under
+`dist/BridgeGame/_internal/assets/`. The failure was the validator expecting
+the manifest at the onedir bundle root. The runtime-root contract is now
+shared by the Windows/macOS specs, `AssetManager`, bundle validator, and both
+frozen smoke tests. Stale manifest references were also removed after the
+first corrected build exposed them.
+
+The latest pre-report-commit native runs all passed on commit
+`023e8967ad8ce1d9a2a22745141aad73b5f5e84b`:
+
+- Windows x64: run `50525217391`, 23 platform regression tests passed,
+  validator passed, frozen smoke passed, ZIP/checksum uploaded.
+- macOS arm64: run `50525023272`, 23 platform regression tests passed,
+  validator passed, frozen smoke passed, ZIP/checksum uploaded.
+- macOS x86_64: run `50525655675`, 23 platform regression tests passed,
+  validator passed, frozen smoke passed, ZIP/checksum uploaded.
+
+The historical Lobby timing flaky record remains unchanged. The source-side
+baseline that reported `511 passed, 1 failed` still identifies
+`tests/test_network_integration.py::test_lobby_disconnect_frees_a_slot_before_game_start`;
+the exact test passed when rerun, and no test was deleted, skipped, xfailed, or
+weakened.
+
+These are native GitHub-hosted runner results, not physical desktop
+acceptance. Windows Explorer launch, macOS Finder launch, unsigned-app
+Gatekeeper behavior, actual user hardware audio/video, and cross-computer play
+remain pending. The macOS bundles are not signed or notarized. No public
+GitHub Release was created.
