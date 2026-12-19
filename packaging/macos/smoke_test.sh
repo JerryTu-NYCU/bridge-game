@@ -25,6 +25,10 @@ TEMP_ROOT=""
 cleanup() { if [[ -n "$TEMP_ROOT" ]]; then rm -rf "$TEMP_ROOT"; fi; }
 trap cleanup EXIT
 if [[ -n "$ZIP_PATH" ]]; then
+    if [[ ! -f "$ZIP_PATH" ]]; then
+        echo "ZIP artifact was not found: $ZIP_PATH" >&2
+        exit 1
+    fi
     TEMP_ROOT="$(mktemp -d "${TMPDIR:-/tmp}/BridgeGame-smoke.XXXXXX")"
     unzip -q "$ZIP_PATH" -d "$TEMP_ROOT"
     APP_PATH="$TEMP_ROOT/BridgeGame.app"

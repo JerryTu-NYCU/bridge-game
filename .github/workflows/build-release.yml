@@ -94,10 +94,26 @@ jobs:
           $machine = python -c "import platform; print(platform.machine())"
           if ($machine.Trim() -notin @("AMD64", "x86_64")) { throw "Expected Windows x64 runner, got $machine" }
           $pythonPath = (Get-Command python).Source
-          powershell -ExecutionPolicy Bypass -File .\packaging\windows\build.ps1 -Python $pythonPath -SkipInstall -Clean
-          $zip = Get-ChildItem .\packaging\windows\release\*.zip | Select-Object -First 1
-          powershell -ExecutionPolicy Bypass -File .\packaging\windows\smoke_test.ps1 -ZipPath $zip.FullName -Python $pythonPath
-          $expected = (Get-Content "$($zip.FullName).sha256").Trim().Split(" ")[0]
+          & powershell.exe -ExecutionPolicy Bypass -File .\packaging\windows\build.ps1 -Python $pythonPath -SkipInstall -Clean
+          if ($LASTEXITCODE -ne 0) { throw "Windows packaging build failed with exit code $LASTEXITCODE" }
+
+          $version = (Get-Content .\packaging\RELEASE_VERSION -Raw).Trim()
+          $releaseRoot = (Resolve-Path .\packaging\windows\release).Path
+          $zipFiles = @(Get-ChildItem -LiteralPath $releaseRoot -Filter "*.zip" -File)
+          if ($zipFiles.Count -ne 1) {
+            throw "Expected exactly one fresh Windows ZIP in $releaseRoot; found $($zipFiles.Count)"
+          }
+          $zip = $zipFiles[0]
+          $expectedName = "BridgeGame-$version-windows-x64.zip"
+          if ($zip.Name -ne $expectedName) { throw "Unexpected Windows ZIP: $($zip.Name); expected $expectedName" }
+          $checksumPath = "$($zip.FullName).sha256"
+          if (-not (Test-Path -LiteralPath $checksumPath -PathType Leaf)) {
+            throw "Windows checksum was not produced: $checksumPath"
+          }
+
+          & powershell.exe -ExecutionPolicy Bypass -File .\packaging\windows\smoke_test.ps1 -ZipPath $zip.FullName -Python $pythonPath
+          if ($LASTEXITCODE -ne 0) { throw "Windows smoke test failed with exit code $LASTEXITCODE" }
+          $expected = ((Get-Content $checksumPath -Raw).Trim() -split "\s+")[0]
           $actual = (Get-FileHash $zip.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
           if ($expected -ne $actual) { throw "Windows checksum mismatch" }
 
@@ -107,11 +123,37 @@ jobs:
         run: |
           actual="$(uname -m)"
           test "$actual" = "${{ matrix.arch }}" || { echo "Expected ${{ matrix.arch }}, got $actual"; exit 1; }
-          bash packaging/macos/build.sh --python "$(command -v python)" --arch "${{ matrix.arch }}" --skip-install --clean
-          zip_path="$(find packaging/macos/release -maxdepth 1 -name '*.zip' -print -quit)"
-          test -n "$zip_path"
-          bash packaging/macos/smoke_test.sh --python "$(command -v python)" --zip "$zip_path"
-          shasum -a 256 -c "$zip_path.sha256"
+          if ! bash packaging/macos/build.sh --python "$(command -v python)" --arch "${{ matrix.arch }}" --skip-install --clean; then
+            echo "macOS packaging build failed; stopping before smoke test." >&2
+            exit 1
+          fi
+
+          version="$(tr -d '[:space:]' < packaging/RELEASE_VERSION)"
+          release_root="packaging/macos/release"
+          zip_files=()
+          while IFS= read -r zip_file; do
+            [[ -n "$zip_file" ]] && zip_files+=("$zip_file")
+          done < <(find "$release_root" -maxdepth 1 -type f -name '*.zip' -print)
+          if [[ "${#zip_files[@]}" -ne 1 ]]; then
+            echo "Expected exactly one fresh macOS ZIP in $release_root; found ${#zip_files[@]}" >&2
+            exit 1
+          fi
+          zip_path="${zip_files[0]}"
+          expected_name="BridgeGame-${version}-macos-${{ matrix.arch }}.zip"
+          if [[ "$(basename "$zip_path")" != "$expected_name" ]]; then
+            echo "Unexpected macOS ZIP: $(basename "$zip_path"); expected $expected_name" >&2
+            exit 1
+          fi
+          checksum_path="$zip_path.sha256"
+          if [[ ! -f "$checksum_path" ]]; then
+            echo "macOS checksum was not produced: $checksum_path" >&2
+            exit 1
+          fi
+          if ! bash packaging/macos/smoke_test.sh --python "$(command -v python)" --zip "$zip_path"; then
+            echo "macOS smoke test failed; stopping before checksum verification." >&2
+            exit 1
+          fi
+          shasum -a 256 -c "$checksum_path"
 
       - name: Show package metadata
         shell: bash

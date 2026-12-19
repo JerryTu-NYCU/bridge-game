@@ -1,0 +1,53 @@
+"""Static regressions for native packaging command and artifact boundaries."""
+
+from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parents[1]
+WINDOWS_BUILD = (ROOT / "packaging/windows/build.ps1").read_text(encoding="utf-8")
+MACOS_BUILD = (ROOT / "packaging/macos/build.sh").read_text(encoding="utf-8")
+WINDOWS_SMOKE = (ROOT / "packaging/windows/smoke_test.ps1").read_text(encoding="utf-8")
+MACOS_SMOKE = (ROOT / "packaging/macos/smoke_test.sh").read_text(encoding="utf-8")
+WORKFLOW = (ROOT / ".github/workflows/build-release.yml").read_text(encoding="utf-8")
+
+
+def test_spec_mode_uses_only_valid_output_arguments():
+    for script in (WINDOWS_BUILD, MACOS_BUILD):
+        assert "--specpath" not in script
+        assert "--distpath" in script
+        assert "--workpath" in script
+        assert '"$SPEC_PATH"' in script or "$SpecPath" in script
+
+
+def test_native_build_scripts_fail_before_followup_steps():
+    assert "$ErrorActionPreference = \"Stop\"" in WINDOWS_BUILD
+    assert "if ($LASTEXITCODE -ne 0)" in WINDOWS_BUILD
+    assert "set -euo pipefail" in MACOS_BUILD
+    assert "if ($LASTEXITCODE -ne 0) { throw \"Windows packaging build failed" in WORKFLOW
+    assert "if ! bash packaging/macos/build.sh" in WORKFLOW
+
+
+def test_workflow_rejects_missing_or_stale_windows_artifacts_before_smoke():
+    assert "-Clean" in WORKFLOW
+    assert '$zipFiles.Count -ne 1' in WORKFLOW
+    assert '$zip.Name -ne $expectedName' in WORKFLOW
+    assert 'Test-Path -LiteralPath $checksumPath -PathType Leaf' in WORKFLOW
+    assert "-ZipPath $zip.FullName" in WORKFLOW
+    assert "Select-Object -First 1" not in WORKFLOW
+
+
+def test_workflow_rejects_missing_or_stale_macos_artifacts_before_smoke():
+    assert "zip_files=()" in WORKFLOW
+    assert "while IFS= read -r zip_file" in WORKFLOW
+    assert '"${#zip_files[@]}" -ne 1' in WORKFLOW
+    assert '$(basename "$zip_path")" != "$expected_name"' in WORKFLOW
+    assert '[[ ! -f "$checksum_path" ]]' in WORKFLOW
+    assert '--zip "$zip_path"' in WORKFLOW
+    assert "find packaging/macos/release -maxdepth 1 -name '*.zip' -print -quit" not in WORKFLOW
+
+
+def test_smoke_scripts_fail_clearly_for_missing_zip():
+    assert 'Test-Path -LiteralPath $ZipPath -PathType Leaf' in WINDOWS_SMOKE
+    assert 'ZIP artifact was not found: $ZipPath' in WINDOWS_SMOKE
+    assert '[[ ! -f "$ZIP_PATH" ]]' in MACOS_SMOKE
+    assert 'ZIP artifact was not found: $ZIP_PATH' in MACOS_SMOKE

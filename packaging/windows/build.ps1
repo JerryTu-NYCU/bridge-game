@@ -101,7 +101,6 @@ Invoke-NativePython @(
     "-m", "PyInstaller", "--clean", "--noconfirm",
     "--distpath", $DistRoot,
     "--workpath", (Join-Path $BuildRoot "pyinstaller"),
-    "--specpath", $PackagingRoot,
     $SpecPath
 )
 

@@ -80,7 +80,6 @@ export BRIDGE_GAME_BUILD_INFO="$BUILD_INFO"
 "$PYTHON_COMMAND" -m PyInstaller --clean --noconfirm \
     --distpath "$DIST_ROOT" \
     --workpath "$BUILD_ROOT/pyinstaller" \
-    --specpath "$SCRIPT_DIR" \
     "$SPEC_PATH"
 
 APP_PATH="$DIST_ROOT/BridgeGame.app"

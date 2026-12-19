@@ -16,6 +16,9 @@ $SmokeRoot = ""
 $LocationPushed = $false
 try {
 if ($ZipPath) {
+    if (-not (Test-Path -LiteralPath $ZipPath -PathType Leaf)) {
+        throw "ZIP artifact was not found: $ZipPath"
+    }
     $ExtractRoot = Join-Path ([System.IO.Path]::GetTempPath()) ("BridgeGame-extract-" + [Guid]::NewGuid().ToString("N"))
     New-Item -ItemType Directory -Force -Path $ExtractRoot | Out-Null
     Expand-Archive -LiteralPath (Resolve-Path $ZipPath).Path -DestinationPath $ExtractRoot
