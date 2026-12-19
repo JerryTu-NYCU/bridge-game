@@ -18,6 +18,11 @@ on:
         required: true
         type: string
         default: main
+      diagnostic:
+        description: "Emit a small Windows bundle layout diagnostic artifact"
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -94,7 +99,7 @@ jobs:
           $machine = python -c "import platform; print(platform.machine())"
           if ($machine.Trim() -notin @("AMD64", "x86_64")) { throw "Expected Windows x64 runner, got $machine" }
           $pythonPath = (Get-Command python).Source
-          & powershell.exe -ExecutionPolicy Bypass -File .\packaging\windows\build.ps1 -Python $pythonPath -SkipInstall -Clean
+          & powershell.exe -ExecutionPolicy Bypass -File .\packaging\windows\build.ps1 -Python $pythonPath -SkipInstall -Clean -Diagnostic:${{ inputs.diagnostic }}
           if ($LASTEXITCODE -ne 0) { throw "Windows packaging build failed with exit code $LASTEXITCODE" }
 
           $version = (Get-Content .\packaging\RELEASE_VERSION -Raw).Trim()
@@ -116,6 +121,15 @@ jobs:
           $expected = ((Get-Content $checksumPath -Raw).Trim() -split "\s+")[0]
           $actual = (Get-FileHash $zip.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
           if ($expected -ne $actual) { throw "Windows checksum mismatch" }
+
+      - name: Upload Windows bundle diagnostics
+        if: ${{ always() && inputs.diagnostic && matrix.target == 'windows' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: bridge-game-windows-diagnostics-${{ github.run_id }}
+          path: packaging/windows/build/diagnostics/
+          if-no-files-found: error
+          retention-days: 7
 
       - name: Build and smoke-test macOS app bundle
         if: ${{ startsWith(matrix.target, 'macos-') }}

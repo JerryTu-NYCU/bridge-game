@@ -16,6 +16,7 @@ PLAYING_GUIDE = PACKAGING_ROOT / "PLAYING_GUIDE.txt"
 NOTICES = PACKAGING_ROOT / "THIRD_PARTY_NOTICES.txt"
 IMAGEIO_LICENSE = PACKAGING_ROOT / "licenses" / "imageio-ffmpeg-BSD-2-Clause.txt"
 BUILD_INFO = os.environ.get("BRIDGE_GAME_BUILD_INFO")
+DIAGNOSTIC_PATH = os.environ.get("BRIDGE_GAME_DIAGNOSTIC_PATH")
 
 if not ASSET_ROOT.is_dir():
     raise RuntimeError(f"Runtime asset directory not found: {ASSET_ROOT}")
@@ -69,6 +70,34 @@ analysis = Analysis(
     excludes=["pytest", "tests"],
     noarchive=False,
 )
+
+if DIAGNOSTIC_PATH:
+    diagnostic_lines = [
+        f"spec_file={SPEC_FILE}",
+        f"project_root={PROJECT_ROOT}",
+        f"asset_root={ASSET_ROOT}",
+        f"source_manifest={ASSET_ROOT / 'manifest.json'}",
+        f"source_manifest_exists={(ASSET_ROOT / 'manifest.json').is_file()}",
+        f"source_asset_file_count={sum(1 for path in ASSET_ROOT.rglob('*') if path.is_file())}",
+        f"analysis_datas_count={len(analysis.datas)}",
+        "analysis_manifest_entries:",
+    ]
+    for entry in analysis.datas:
+        destination = str(entry[0]) if len(entry) > 0 else ""
+        source = str(entry[1]) if len(entry) > 1 else ""
+        if destination.replace('\\', '/').endswith('assets/manifest.json') or Path(source).name == 'manifest.json':
+            diagnostic_lines.append(f"destination={destination} source={source} entry={entry!r}")
+    diagnostic_lines.extend(
+        (
+            "collect_inputs=exe,analysis.binaries,analysis.datas",
+            "collect_assets_use_analysis_datas=True",
+            "contents_directory=PyInstaller default (not overridden in EXE)",
+        )
+    )
+    diagnostic_file = Path(DIAGNOSTIC_PATH)
+    diagnostic_file.parent.mkdir(parents=True, exist_ok=True)
+    diagnostic_file.write_text("\n".join(diagnostic_lines) + "\n", encoding="utf-8")
+
 pyz = PYZ(analysis.pure)
 exe = EXE(
     pyz,

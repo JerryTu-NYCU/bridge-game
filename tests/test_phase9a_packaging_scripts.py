@@ -36,6 +36,24 @@ def test_specs_map_each_asset_to_the_runtime_assets_directory():
         assert "*collect_asset_files(ASSET_ROOT)" in spec
 
 
+def test_windows_diagnostic_records_analysis_and_post_build_layout():
+    assert "BRIDGE_GAME_DIAGNOSTIC_PATH" in WINDOWS_SPEC
+    assert "analysis_manifest_entries:" in WINDOWS_SPEC
+    assert "collect_inputs=exe,analysis.binaries,analysis.datas" in WINDOWS_SPEC
+    assert "[switch]$Diagnostic" in WINDOWS_BUILD
+    assert "manifest_search_count=" in WINDOWS_BUILD
+    assert "dist_file_tree:" in WINDOWS_BUILD
+    assert "internal_asset_file_count=" in WINDOWS_BUILD
+
+
+def test_workflow_diagnostic_is_manual_and_uploads_only_small_diagnostics():
+    assert "diagnostic:" in WORKFLOW
+    assert "type: boolean" in WORKFLOW
+    assert "Upload Windows bundle diagnostics" in WORKFLOW
+    assert "packaging/windows/build/diagnostics/" in WORKFLOW
+    assert "always() && inputs.diagnostic" in WORKFLOW
+
+
 def test_windows_spec_uses_collect_for_the_onedir_bundle():
     assert "analysis.scripts,\n    [],\n    exclude_binaries=True," in WINDOWS_SPEC
 

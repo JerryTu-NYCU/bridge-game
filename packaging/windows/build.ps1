@@ -2,7 +2,8 @@ param(
     [string]$Version = "",
     [string]$Python = "",
     [switch]$SkipInstall,
-    [switch]$Clean
+    [switch]$Clean,
+    [switch]$Diagnostic
 )
 
 $ErrorActionPreference = "Stop"
@@ -36,6 +37,11 @@ foreach ($RequiredAsset in @(
     }
 }
 New-Item -ItemType Directory -Force -Path $BuildRoot, $DistRoot, $ReleaseRoot | Out-Null
+$DiagnosticRoot = Join-Path $BuildRoot "diagnostics"
+if ($Diagnostic) {
+    New-Item -ItemType Directory -Force -Path $DiagnosticRoot | Out-Null
+    $env:BRIDGE_GAME_DIAGNOSTIC_PATH = Join-Path $DiagnosticRoot "spec-analysis.txt"
+}
 
 $PythonCommand = $Python
 $PythonPrefix = @()
@@ -96,6 +102,29 @@ Packaging mode: onedir / windowed
 Windows EXE and ZIP must be smoke-tested on Windows before distribution.
 "@ | Set-Content -LiteralPath $BuildInfoPath -Encoding UTF8
 
+if ($Diagnostic) {
+    $SourceAssetRoot = Join-Path $ProjectRoot "assets"
+    $SourceManifest = Join-Path $SourceAssetRoot "manifest.json"
+    $SourceAssets = @(Get-ChildItem -LiteralPath $SourceAssetRoot -Recurse -File)
+    $SourceManifestHash = if (Test-Path -LiteralPath $SourceManifest -PathType Leaf) {
+        (Get-FileHash -LiteralPath $SourceManifest -Algorithm SHA256).Hash.ToLowerInvariant()
+    } else {
+        "<missing>"
+    }
+    @(
+        "phase=pre-pyinstaller"
+        "repository_root=$ProjectRoot"
+        "source_assets_root=$SourceAssetRoot"
+        "source_manifest=$SourceManifest"
+        "source_manifest_exists=$(Test-Path -LiteralPath $SourceManifest -PathType Leaf)"
+        "source_manifest_sha256=$SourceManifestHash"
+        "source_asset_file_count=$($SourceAssets.Count)"
+        "spec_path=$SpecPath"
+        "pyinstaller_version=$PyInstallerVersion"
+    ) | Set-Content -LiteralPath (Join-Path $DiagnosticRoot "build-before.txt") -Encoding UTF8
+    Get-Content -LiteralPath (Join-Path $DiagnosticRoot "build-before.txt") | ForEach-Object { Write-Host "DIAGNOSTIC: $_" }
+}
+
 $env:BRIDGE_GAME_BUILD_INFO = $BuildInfoPath
 Invoke-NativePython @(
     "-m", "PyInstaller", "--clean", "--noconfirm",
@@ -103,6 +132,47 @@ Invoke-NativePython @(
     "--workpath", (Join-Path $BuildRoot "pyinstaller"),
     $SpecPath
 )
+
+if ($Diagnostic) {
+    $BundleRootForDiagnostic = Join-Path $DistRoot "BridgeGame"
+    $DiagnosticLines = [System.Collections.Generic.List[string]]::new()
+    $DiagnosticLines.Add("phase=post-pyinstaller-before-validator")
+    $DiagnosticLines.Add("dist_root=$DistRoot")
+    $DiagnosticLines.Add("bundle_root=$BundleRootForDiagnostic")
+    $DiagnosticLines.Add("executable_expected=$(Join-Path $BundleRootForDiagnostic 'BridgeGame.exe')")
+    $DiagnosticLines.Add("executable_exists=$(Test-Path -LiteralPath (Join-Path $BundleRootForDiagnostic 'BridgeGame.exe') -PathType Leaf)")
+    $DiagnosticLines.Add("internal_root=$(Join-Path $BundleRootForDiagnostic '_internal')")
+    $DiagnosticLines.Add("internal_root_exists=$(Test-Path -LiteralPath (Join-Path $BundleRootForDiagnostic '_internal') -PathType Container)")
+    $DiagnosticLines.Add("validator_candidates:")
+    foreach ($Candidate in @(
+        (Join-Path $BundleRootForDiagnostic "assets\manifest.json"),
+        (Join-Path $BundleRootForDiagnostic "_internal\assets\manifest.json"),
+        (Join-Path $BundleRootForDiagnostic "Contents\Resources\assets\manifest.json"),
+        (Join-Path $BundleRootForDiagnostic "Contents\MacOS\assets\manifest.json")
+    )) {
+        $DiagnosticLines.Add("candidate=$Candidate exists=$(Test-Path -LiteralPath $Candidate -PathType Leaf)")
+    }
+    $ManifestFiles = @(Get-ChildItem -LiteralPath $DistRoot -Recurse -Filter "manifest.json" -File -ErrorAction SilentlyContinue)
+    $DiagnosticLines.Add("manifest_search_count=$($ManifestFiles.Count)")
+    foreach ($ManifestFile in $ManifestFiles) {
+        $ManifestHash = (Get-FileHash -LiteralPath $ManifestFile.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+        $RelativeManifest = $ManifestFile.FullName.Substring($DistRoot.Length).TrimStart('\')
+        $DiagnosticLines.Add("manifest=$RelativeManifest sha256=$ManifestHash")
+    }
+    $BundleFiles = @(Get-ChildItem -LiteralPath $DistRoot -Recurse -File -ErrorAction SilentlyContinue)
+    $DiagnosticLines.Add("dist_file_count=$($BundleFiles.Count)")
+    $DiagnosticLines.Add("dist_file_tree:")
+    foreach ($BundleFile in $BundleFiles) {
+        $RelativePath = $BundleFile.FullName.Substring($DistRoot.Length).TrimStart('\')
+        $DiagnosticLines.Add($RelativePath)
+    }
+    $InternalAssetRoot = Join-Path $BundleRootForDiagnostic "_internal\assets"
+    $InternalAssetFiles = @(Get-ChildItem -LiteralPath $InternalAssetRoot -Recurse -File -ErrorAction SilentlyContinue)
+    $DiagnosticLines.Add("internal_asset_file_count=$($InternalAssetFiles.Count)")
+    $DiagnosticLines.Add("internal_asset_categories=$(($InternalAssetFiles | ForEach-Object { $_.FullName.Substring($InternalAssetRoot.Length).TrimStart('\').Split('\')[0] } | Sort-Object -Unique) -join ',')")
+    $DiagnosticLines | Set-Content -LiteralPath (Join-Path $DiagnosticRoot "bundle-after.txt") -Encoding UTF8
+    $DiagnosticLines | ForEach-Object { Write-Host "DIAGNOSTIC: $_" }
+}
 
 $BundleRoot = Join-Path $DistRoot "BridgeGame"
 $Executable = Join-Path $BundleRoot "BridgeGame.exe"
