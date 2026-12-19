@@ -23,23 +23,45 @@ permissions:
   contents: read
 
 jobs:
+  select_platforms:
+    name: Select native build matrix
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.select.outputs.matrix }}
+    steps:
+      - name: Select requested platform entries
+        id: select
+        env:
+          PLATFORM: ${{ inputs.platform }}
+        shell: bash
+        run: |
+          case "$PLATFORM" in
+            windows)
+              matrix='{"include":[{"target":"windows","runner":"windows-2025","arch":"x64"}]}'
+              ;;
+            macos-arm64)
+              matrix='{"include":[{"target":"macos-arm64","runner":"macos-15","arch":"arm64"}]}'
+              ;;
+            macos-intel)
+              matrix='{"include":[{"target":"macos-intel","runner":"macos-15-intel","arch":"x86_64"}]}'
+              ;;
+            all)
+              matrix='{"include":[{"target":"windows","runner":"windows-2025","arch":"x64"},{"target":"macos-arm64","runner":"macos-15","arch":"arm64"},{"target":"macos-intel","runner":"macos-15-intel","arch":"x86_64"}]}'
+              ;;
+            *)
+              echo "Unsupported platform: $PLATFORM" >&2
+              exit 1
+              ;;
+          esac
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+
   build:
+    needs: select_platforms
     name: ${{ matrix.target }}
-    if: ${{ inputs.platform == 'all' || inputs.platform == matrix.target }}
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - target: windows
-            runner: windows-2025
-            arch: x64
-          - target: macos-arm64
-            runner: macos-15
-            arch: arm64
-          - target: macos-intel
-            runner: macos-15-intel
-            arch: x86_64
+      matrix: ${{ fromJSON(needs.select_platforms.outputs.matrix) }}
     steps:
       - name: Check out requested commit
         uses: actions/checkout@v7
