@@ -47,6 +47,10 @@ PowerShell -ExecutionPolicy Bypass -File .\packaging\windows\smoke_test.ps1
 
 - `assets/fonts/NotoSansCJKtc-Regular.otf` 與 `assets/fonts/OFL-1.1.txt` 已隨正式資產收錄。來源是官方 `notofonts/noto-cjk`，授權為 SIL Open Font License 1.1。`FontBook` 在 bundle 內優先使用此字型，失敗時才使用系統 fallback。
 - `imageio-ffmpeg` 會由 Windows wheel 提供 Windows 對應 FFmpeg binary；不要把 WSL wheel 複製進 bundle。
+- `packaging/common/runtime_validate.py` 會依 `assets/manifest.json` 展開完整正式資源清單，Windows 與 macOS 共用同一個 frozen bundle validator。
+
+macOS 原生 bundle 與 workflow 請見專案根目錄的 `MACOS_BUILD_GUIDE.md`、
+`GITHUB_ACTIONS_GUIDE.md` 及 `CROSS_PLATFORM_PLAY_GUIDE.md`。
 - Windows Firewall 可能詢問私人網路權限。遊戲不會自動修改防火牆、路由器或 Tailscale。
 - Tailscale 是使用者自行安裝、登入及授權的獨立工具，不會打包進遊戲。
 - 本工作區無法操作 Windows 原生 Python/PyInstaller，因此目前沒有 EXE、ZIP、大小、checksum 或 Windows smoke-test 結果可宣稱。

@@ -23,11 +23,15 @@ def user_data_dir() -> Path:
     if os.name == "nt":
         root = os.environ.get("LOCALAPPDATA") or os.environ.get("APPDATA")
         return Path(root) / APP_DIRECTORY if root else Path.home() / "AppData" / "Local" / APP_DIRECTORY
+    if sys.platform == "darwin":
+        return Path.home() / "Library" / "Application Support" / APP_DIRECTORY
     root = os.environ.get("XDG_STATE_HOME") or os.environ.get("XDG_CONFIG_HOME")
     return Path(root) / "bridge_game" if root else Path.home() / ".local" / "state" / "bridge_game"
 
 
 def default_log_path() -> Path:
+    if sys.platform == "darwin":
+        return Path.home() / "Library" / "Logs" / APP_DIRECTORY / LOG_FILENAME
     return user_data_dir() / "logs" / LOG_FILENAME
 
 

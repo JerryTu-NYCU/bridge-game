@@ -1,5 +1,18 @@
 # Changelog
 
+## v0.1.0-beta.1 cross-platform release preparation
+
+- Added native macOS arm64/x86_64 PyInstaller app-bundle scripts and extracted-ZIP
+  smoke testing.
+- Added manifest-driven frozen bundle validation shared by Windows and macOS.
+- Added a manual GitHub Actions workflow for independent Windows, Apple Silicon,
+  and optional Intel package jobs with ZIP checksums and build metadata.
+- Added macOS Application Support/Library log paths and a macOS network-interface
+  address fallback.
+- Added macOS, GitHub Actions, and cross-platform player/operator guides.
+- No native Windows/macOS binary, signed package, notarized package, or formal
+  GitHub Release is claimed from this WSL checkout.
+
 ## v0.1.0-beta.1 packaging preparation
 
 - Added a native-Windows PyInstaller onedir/windowed specification and

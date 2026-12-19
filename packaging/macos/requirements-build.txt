@@ -1,0 +1,5 @@
+# macOS-native build environment only. Keep the runtime pins aligned with the
+# Windows build while installing wheels for the runner's native architecture.
+pygame==2.6.1
+imageio-ffmpeg==0.8.2
+pyinstaller==6.22.3

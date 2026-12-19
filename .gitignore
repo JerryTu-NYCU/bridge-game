@@ -6,6 +6,9 @@ venv/
 packaging/windows/build/
 packaging/windows/dist/
 packaging/windows/release/
+packaging/macos/build/
+packaging/macos/dist/
+packaging/macos/release/
 
 # Python cache
 __pycache__/

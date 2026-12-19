@@ -1,11 +1,23 @@
 param(
-    [string]$BundlePath = ""
+    [string]$BundlePath = "",
+    [string]$ZipPath = "",
+    [string]$Python = ""
 )
 
 $ErrorActionPreference = "Stop"
 Set-StrictMode -Version Latest
 
 $PackagingRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
+$ProjectRoot = (Resolve-Path (Join-Path $PackagingRoot "..\..")).Path
+$Validator = Join-Path $ProjectRoot "packaging\common\runtime_validate.py"
+if (-not $Python) { $Python = (Get-Command python.exe -ErrorAction Stop).Source }
+$TempRoot = ""
+if ($ZipPath) {
+    $TempRoot = Join-Path ([System.IO.Path]::GetTempPath()) ("BridgeGame-smoke-" + [Guid]::NewGuid().ToString("N"))
+    New-Item -ItemType Directory -Force -Path $TempRoot | Out-Null
+    Expand-Archive -LiteralPath (Resolve-Path $ZipPath).Path -DestinationPath $TempRoot
+    $BundlePath = $TempRoot
+}
 if (-not $BundlePath) {
     $BundlePath = Join-Path $PackagingRoot "dist\BridgeGame"
 }
@@ -54,9 +66,11 @@ try {
     if (-not (Test-Path $Screenshot -PathType Leaf)) {
         throw "Menu smoke test did not produce a screenshot."
     }
+    & $Python $Validator --bundle $BundlePath --platform windows
+    if ($LASTEXITCODE -ne 0) { throw "Frozen bundle resource validation failed." }
 } finally {
     Pop-Location
-    if (Test-Path $TempRoot) { Remove-Item -LiteralPath $TempRoot -Recurse -Force }
+    if ($TempRoot -and (Test-Path $TempRoot)) { Remove-Item -LiteralPath $TempRoot -Recurse -Force }
 }
 
 Write-Host "Smoke test passed from a separate working directory: $BundlePath"

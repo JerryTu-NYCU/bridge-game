@@ -9,6 +9,7 @@ from dataclasses import asdict, dataclass
 import json
 import os
 from pathlib import Path
+import sys
 import tempfile
 
 
@@ -73,9 +74,12 @@ def default_settings_path():
     if os.name == "nt":
         root_value = os.environ.get("LOCALAPPDATA") or os.environ.get("APPDATA")
         root = Path(root_value) if root_value else Path.home() / "AppData" / "Local"
+    elif sys.platform == "darwin":
+        root = Path.home() / "Library" / "Application Support"
     else:
         root = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config"))
-    return root / "bridge_game" / "settings.json"
+    app_directory = "BridgeGame" if sys.platform == "darwin" else "bridge_game"
+    return root / app_directory / "settings.json"
 
 
 class SettingsStore:

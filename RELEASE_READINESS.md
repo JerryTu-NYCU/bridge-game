@@ -152,3 +152,41 @@ the packaging/runtime regression file passed 4 tests. Real localhost stress pass
 no-skill games and 3/3 skills-enabled games (12 rounds and 156 tricks per
 group, no timeout). These are Linux source/TCP results; they do not upgrade to
 Windows EXE validation.
+
+## Phase 9A.2–9A.4 cross-platform release preparation
+
+Source-side release configuration now includes:
+
+- `packaging/macos/BridgeGame.spec` for native macOS `BridgeGame.app` bundles,
+  with separate arm64 and x86_64 builds and no Universal 2 claim.
+- `packaging/macos/build.sh` and `smoke_test.sh`, including extracted-ZIP
+  validation, architecture checks, full manifest resource checks, and headless
+  menu startup.
+- `packaging/common/runtime_validate.py`, which expands the shared asset
+  manifest and checks formal assets, font/license, media, notices, guide,
+  metadata, executable and forbidden development content for both platforms.
+- `.github/workflows/build-release.yml`, a manually triggered workflow using
+  `windows-2025`, `macos-15`, and optional `macos-15-intel`; jobs are independent,
+  use minimal `contents: read`, create ZIP/checksum artifacts, and do not publish
+  a GitHub Release.
+- `MACOS_BUILD_GUIDE.md`, `GITHUB_ACTIONS_GUIDE.md`, and
+  `CROSS_PLATFORM_PLAY_GUIDE.md`.
+
+macOS settings use `~/Library/Application Support/BridgeGame`; logs use
+`~/Library/Logs/BridgeGame`. Linux behavior and Windows LocalAppData behavior
+remain unchanged. The GUI, GameEngine, SkillEngine, Action API, PlayerView and
+TCP protocol remain shared; no gameplay, scoring, reconnect or GUI redesign was
+introduced.
+
+This WSL environment has not generated or executed a native Windows EXE or
+macOS APP. No GitHub Actions run, commit, push, signing, notarization, or formal
+GitHub Release was performed. Native build, Finder/Explorer launch, actual
+audio/video, no-Python play, Windows/macOS mixed TCP, and four-computer network
+play remain explicitly unverified.
+
+The final local source-side check after the macOS frozen-resource fix reported
+`511 passed, 1 failed`; the sole failure was the existing lobby slot timing test
+`tests/test_network_integration.py::test_lobby_disconnect_frees_a_slot_before_game_start`.
+Rerunning that exact node passed (`1 passed`), so no test was skipped, weakened,
+or changed. The full result remains a Linux/WSL source and localhost TCP result,
+not native Windows/macOS acceptance.

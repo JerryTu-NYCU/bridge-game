@@ -1,0 +1,111 @@
+name: Build cross-platform release artifacts
+
+on:
+  workflow_dispatch:
+    inputs:
+      platform:
+        description: "Which native package to build"
+        required: true
+        type: choice
+        options:
+          - windows
+          - macos-arm64
+          - macos-intel
+          - all
+        default: windows
+      ref:
+        description: "Branch, tag, or commit SHA to package"
+        required: true
+        type: string
+        default: main
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.target }}
+    if: ${{ inputs.platform == 'all' || inputs.platform == matrix.target }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: windows
+            runner: windows-2025
+            arch: x64
+          - target: macos-arm64
+            runner: macos-15
+            arch: arm64
+          - target: macos-intel
+            runner: macos-15-intel
+            arch: x86_64
+    steps:
+      - name: Check out requested commit
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+          fetch-depth: 1
+
+      - name: Set up native Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install runtime and build dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+          python -m pip install -r packaging/${{ matrix.target == 'windows' && 'windows' || 'macos' }}/requirements-build.txt
+
+      - name: Run platform regression tests
+        run: >-
+          python -m pytest -q
+          tests/test_phase9a_packaging_runtime.py
+          tests/test_gui_phase8e1.py
+          tests/test_gui_phase8e.py
+
+      - name: Build and smoke-test Windows x64 package
+        if: ${{ matrix.target == 'windows' }}
+        shell: pwsh
+        run: |
+          $machine = python -c "import platform; print(platform.machine())"
+          if ($machine.Trim() -notin @("AMD64", "x86_64")) { throw "Expected Windows x64 runner, got $machine" }
+          $pythonPath = (Get-Command python).Source
+          powershell -ExecutionPolicy Bypass -File .\packaging\windows\build.ps1 -Python $pythonPath -SkipInstall -Clean
+          $zip = Get-ChildItem .\packaging\windows\release\*.zip | Select-Object -First 1
+          powershell -ExecutionPolicy Bypass -File .\packaging\windows\smoke_test.ps1 -ZipPath $zip.FullName -Python $pythonPath
+          $expected = (Get-Content "$($zip.FullName).sha256").Trim().Split(" ")[0]
+          $actual = (Get-FileHash $zip.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($expected -ne $actual) { throw "Windows checksum mismatch" }
+
+      - name: Build and smoke-test macOS app bundle
+        if: ${{ startsWith(matrix.target, 'macos-') }}
+        shell: bash
+        run: |
+          actual="$(uname -m)"
+          test "$actual" = "${{ matrix.arch }}" || { echo "Expected ${{ matrix.arch }}, got $actual"; exit 1; }
+          bash packaging/macos/build.sh --python "$(command -v python)" --arch "${{ matrix.arch }}" --skip-install --clean
+          zip_path="$(find packaging/macos/release -maxdepth 1 -name '*.zip' -print -quit)"
+          test -n "$zip_path"
+          bash packaging/macos/smoke_test.sh --python "$(command -v python)" --zip "$zip_path"
+          shasum -a 256 -c "$zip_path.sha256"
+
+      - name: Show package metadata
+        shell: bash
+        run: |
+          echo "platform=${{ matrix.target }}" >> "$GITHUB_STEP_SUMMARY"
+          echo "architecture=${{ matrix.arch }}" >> "$GITHUB_STEP_SUMMARY"
+          echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_STEP_SUMMARY"
+          echo "release version=$(tr -d '[:space:]' < packaging/RELEASE_VERSION)" >> "$GITHUB_STEP_SUMMARY"
+          echo "native frozen smoke test=passed" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload ZIP and checksum
+        uses: actions/upload-artifact@v4
+        with:
+          name: BridgeGame-${{ matrix.target }}-${{ github.run_id }}
+          path: |
+            packaging/${{ matrix.target == 'windows' && 'windows' || 'macos' }}/release/*.zip
+            packaging/${{ matrix.target == 'windows' && 'windows' || 'macos' }}/release/*.sha256
+          if-no-files-found: error
+          retention-days: 14

@@ -18,7 +18,7 @@ python3 -m pip install -r requirements.txt
 
 本專案遊戲與 TCP prototype 只使用 Python standard-library；Pygame 供 GUI 使用。正式媒體層使用可選的 `imageio-ffmpeg` wheel 逐幀播放主選單 MP4；缺少它或解碼失敗時仍使用靜態背景 fallback。Phase 8E 的主選單、LAN 房間、單人練習、圖鑑、規則頁與設定頁仍只是既有 TCP Client／Server 的 GUI 入口，不擁有遊戲規則。Phase 8F.1.5–8F.4 的全畫面牌桌、贏墩牌堆、技能回饋、持續狀態與操作引導仍是 presentation layer，缺少素材時仍使用 vector fallback。
 
-正式資產已內建官方 Noto Sans CJK TC Regular 與 SIL OFL 1.1 授權檔，GUI 會優先使用內建字型；若檔案無法載入，才依序使用 `BRIDGE_GAME_FONT`、常見系統 CJK 字型及 DejaVu fallback。Windows 原生建置與驗證請見 `WINDOWS_BUILD_GUIDE.md`。
+正式資產已內建官方 Noto Sans CJK TC Regular 與 SIL OFL 1.1 授權檔，GUI 會優先使用內建字型；若檔案無法載入，才依序使用 `BRIDGE_GAME_FONT`、常見系統 CJK 字型及 DejaVu fallback。Windows、macOS 原生建置與跨平台 Actions 請見 [`WINDOWS_BUILD_GUIDE.md`](WINDOWS_BUILD_GUIDE.md)、[`MACOS_BUILD_GUIDE.md`](MACOS_BUILD_GUIDE.md) 與 [`GITHUB_ACTIONS_GUIDE.md`](GITHUB_ACTIONS_GUIDE.md)。
 
 ## 啟動遊戲
 
@@ -656,9 +656,12 @@ pending；長流程案例則因 `TableScene.draw()` 每幀重畫整桌，在測�
 suite 為 67 passed，無技能 TCP stress 5/5、技能 TCP stress 5/5，詳情與
 完整診斷見 [`RELEASE_READINESS.md`](RELEASE_READINESS.md)。
 
-Windows EXE 尚未製作；跨電腦 LAN/Tailscale、Windows 實機 SDL／音效／字型／
-MP4 驗證仍待後續階段。Phase 9A 的 native-Windows 打包設定與操作說明見
-[`WINDOWS_BUILD_GUIDE.md`](WINDOWS_BUILD_GUIDE.md)；目前尚未產生或驗證 EXE/ZIP。
+Windows EXE 與 macOS APP 尚未在本 WSL checkout 製作；跨電腦 LAN/Tailscale、
+Windows/macOS 實機 SDL／音效／字型／MP4 驗證仍待原生 runner 或實機。Phase
+9A.2–9A.4 的 native 打包設定、Actions 操作與玩家下載說明見
+[`WINDOWS_BUILD_GUIDE.md`](WINDOWS_BUILD_GUIDE.md)、[`MACOS_BUILD_GUIDE.md`](MACOS_BUILD_GUIDE.md)、
+[`GITHUB_ACTIONS_GUIDE.md`](GITHUB_ACTIONS_GUIDE.md) 與
+[`CROSS_PLATFORM_PLAY_GUIDE.md`](CROSS_PLATFORM_PLAY_GUIDE.md)。
 
 Windows EXE 尚未製作；未來打包應隨包帶上程式、`assets/`、manifest、已授權
 字型與可選 media fallback，使玩家不需要 WSL、手動 Python、pip、Terminal 或
@@ -750,4 +753,4 @@ PlayerView 隱私隔離及既有 TCP protocol；未實作 Reconnect、房主轉�
 
 ## 開發規範
 
-請先閱讀 `AGENTS.md`。目前 Phase 4A LAN bind 準備、Phase 4B 開發用 Bot／Stress Test、Phase 4C Network Terminal 四方形牌桌、Phase 5 功能牌共用架構、Phase 6A–7D 技能效果、Phase 8A–8E GUI 應用程式入口、Phase 8F.1–8F.4 GUI 與正式素材整合、Phase 8G.1–8G.3 網路安全邊界／端點診斷／私人網路操作準備，以及 Phase 9A Windows 打包設定已完成。真正跨電腦 LAN 實測、身份驗證、重連、Windows EXE 產生與實機驗證仍未完成。不可把 Bot 當成正式 AI 或 Reconnect，也不要開始 Phase 9B/9C。
+請先閱讀 `AGENTS.md`。目前 Phase 4A LAN bind 準備、Phase 4B 開發用 Bot／Stress Test、Phase 4C Network Terminal 四方形牌桌、Phase 5 功能牌共用架構、Phase 6A–7D 技能效果、Phase 8A–8E GUI 應用程式入口、Phase 8F.1–8F.4 GUI 與正式素材整合、Phase 8G.1–8G.3 網路安全邊界／端點診斷／私人網路操作準備，以及 Phase 9A.2–9A.4 的跨平台打包設定、Actions 與文件已完成。原生 Windows/macOS binary、簽章／公證、真正跨電腦 LAN 實測、身份驗證與重連仍未完成。不可把 Bot 當成正式 AI 或 Reconnect，也不要開始 Phase 9B/9C。

@@ -124,3 +124,12 @@ Windows tests.
 Keep generated `packaging/windows/build`, `dist`, and `release` files out of
 Git. Tailscale remains an independently installed, logged-in, and authorized
 network tool; it is not included in the game package.
+
+## GitHub Actions alternative
+
+The repository also provides a manual native build workflow. See
+[`GITHUB_ACTIONS_GUIDE.md`](GITHUB_ACTIONS_GUIDE.md) and choose `windows` from
+the `Build cross-platform release artifacts` workflow. The Windows job uses the
+official `windows-2025` x64 runner, runs the same PowerShell build/smoke scripts,
+and uploads the ZIP plus SHA-256 sidecar. This WSL checkout still does not claim
+that the workflow has run until a user manually starts it.

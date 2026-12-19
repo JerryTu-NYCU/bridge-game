@@ -1,5 +1,5 @@
 param(
-    [string]$Version = "v0.1.0-beta.1",
+    [string]$Version = "",
     [string]$Python = "",
     [switch]$SkipInstall,
     [switch]$Clean
@@ -15,6 +15,10 @@ $DistRoot = Join-Path $PackagingRoot "dist"
 $ReleaseRoot = Join-Path $PackagingRoot "release"
 $SpecPath = Join-Path $PackagingRoot "BridgeGame.spec"
 $DependencyFile = Join-Path $PackagingRoot "requirements-build.txt"
+$CommonValidator = Join-Path $ProjectRoot "packaging\common\runtime_validate.py"
+if (-not $Version) {
+    $Version = (Get-Content -LiteralPath (Join-Path $ProjectRoot "packaging\RELEASE_VERSION") -Raw).Trim()
+}
 
 if ($Clean) {
     foreach ($PathToRemove in @($BuildRoot, $DistRoot, $ReleaseRoot)) {
@@ -75,6 +79,7 @@ $StatusLines = @(git -C $ProjectRoot status --porcelain)
 $Dirty = $StatusLines.Count -gt 0
 $PythonVersion = (& $PythonCommand @PythonPrefix --version 2>&1 | Out-String).Trim()
 $PyInstallerVersion = (& $PythonCommand @PythonPrefix -m PyInstaller --version | Out-String).Trim()
+$DependencyVersions = (& $PythonCommand @PythonPrefix -c "from importlib.metadata import version; print('pygame: ' + version('pygame')); print('imageio-ffmpeg: ' + version('imageio-ffmpeg'))" | Out-String).Trim()
 $BuildInfoPath = Join-Path $BuildRoot "BUILD_INFO.txt"
 @"
 Bridge Game 《來橋一下》
@@ -86,6 +91,7 @@ Working tree dirty at build time: $Dirty
 Build UTC: $([DateTime]::UtcNow.ToString("o"))
 $PythonVersion
 PyInstaller: $PyInstallerVersion
+$DependencyVersions
 Packaging mode: onedir / windowed
 Windows EXE and ZIP must be smoke-tested on Windows before distribution.
 "@ | Set-Content -LiteralPath $BuildInfoPath -Encoding UTF8
@@ -117,6 +123,7 @@ if (-not (Test-Path $PygameLicensePath -PathType Leaf)) {
     throw "Pygame LGPL notice was not found in the selected Windows wheel: $PygameLicensePath"
 }
 Copy-Item -LiteralPath $PygameLicensePath -Destination (Join-Path $LicenseDirectory "pygame-LGPL.txt") -Force
+Invoke-NativePython @($CommonValidator, "--bundle", $BundleRoot, "--platform", "windows")
 
 $ZipName = "BridgeGame-$Version-windows-x64.zip"
 $ZipPath = Join-Path $ReleaseRoot $ZipName

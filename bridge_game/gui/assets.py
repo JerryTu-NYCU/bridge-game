@@ -142,12 +142,28 @@ class AssetManager:
 
 
 def default_asset_root() -> Path:
-    """Resolve repository and PyInstaller onedir assets without using cwd."""
+    """Resolve repository and Windows/macOS PyInstaller assets without cwd."""
     frozen_root = getattr(sys, "_MEIPASS", None)
     if frozen_root:
-        bundled = Path(frozen_root) / "assets"
-        if bundled.is_dir():
-            return bundled
+        frozen = Path(frozen_root)
+        candidates = (
+            frozen / "assets",
+            frozen.parent / "Resources" / "assets",
+            frozen.parent.parent / "Resources" / "assets",
+        )
+        for bundled in candidates:
+            if bundled.is_dir():
+                return bundled
+    executable = getattr(sys, "executable", None)
+    if executable:
+        executable_path = Path(executable)
+        candidates = (
+            executable_path.parent / "assets",
+            executable_path.parent.parent / "Resources" / "assets",
+        )
+        for bundled in candidates:
+            if bundled.is_dir():
+                return bundled
     return Path(__file__).resolve().parents[2] / "assets"
 
 

@@ -13,6 +13,7 @@ import os
 import re
 import socket
 import struct
+import sys
 
 
 _HOST_LABEL = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$")
@@ -154,19 +155,22 @@ def _is_wsl():
 
 
 def _interface_ipv4_addresses():
-    """Best-effort interface address lookup using optional Unix ioctl support."""
+    """Best-effort interface address lookup with Unix and portable fallbacks."""
     try:
         interfaces = socket.if_nameindex()
         import fcntl  # Unix-only; the fallback below keeps Windows usable.
     except (AttributeError, ImportError, OSError):
         return ()
     result = []
+    request = 0x8915  # Linux SIOCGIFADDR
+    if sys.platform == "darwin":
+        request = 0xC0206921  # macOS SIOCGIFADDR
     probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     try:
         for _index, name in interfaces:
             try:
                 packed = struct.pack("256s", name.encode("utf-8")[:15])
-                raw = fcntl.ioctl(probe.fileno(), 0x8915, packed)
+                raw = fcntl.ioctl(probe.fileno(), request, packed)
                 result.append((name, socket.inet_ntoa(raw[20:24])))
             except (OSError, UnicodeError):
                 continue
