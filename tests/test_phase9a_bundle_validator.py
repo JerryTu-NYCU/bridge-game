@@ -8,12 +8,26 @@ import pytest
 
 
 ROOT = Path(__file__).resolve().parents[1]
+ASSETS = ROOT / "assets"
 VALIDATOR_SPEC = spec_from_file_location(
     "bridge_game_runtime_validate", ROOT / "packaging/common/runtime_validate.py"
 )
 VALIDATOR = module_from_spec(VALIDATOR_SPEC)
 assert VALIDATOR_SPEC.loader is not None
 VALIDATOR_SPEC.loader.exec_module(VALIDATOR)
+
+
+def test_repository_manifest_references_only_existing_concrete_assets():
+    manifest = json.loads((ASSETS / "manifest.json").read_text(encoding="utf-8"))
+    for section in ("assets", "skill_cards"):
+        for relative in (manifest.get(section) or {}).values():
+            if isinstance(relative, str) and "{" not in relative:
+                assert (ASSETS / relative).is_file(), relative
+    pattern = (manifest.get("playing_cards") or {}).get("pattern")
+    assert isinstance(pattern, str)
+    for rank in VALIDATOR.PLAYING_RANKS:
+        for suit in VALIDATOR.PLAYING_SUITS:
+            assert (ASSETS / pattern.format(rank=rank, suit=suit)).is_file()
 
 
 def _make_bundle(tmp_path, platform_name, *, manifest_location="runtime", missing=None):
