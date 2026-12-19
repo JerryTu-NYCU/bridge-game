@@ -89,7 +89,7 @@ if [[ ! -x "$EXECUTABLE" ]]; then
     exit 1
 fi
 
-PYGAME_LICENSE="$($PYTHON_COMMAND -c 'import pathlib, pygame; print(pathlib.Path(pygame.__file__).parent / "docs" / "generated" / "LGPL.txt")')"
+PYGAME_LICENSE="$($PYTHON_COMMAND -c 'import os; os.environ["PYGAME_HIDE_SUPPORT_PROMPT"] = "1"; import pathlib, pygame; print(pathlib.Path(pygame.__file__).parent / "docs" / "generated" / "LGPL.txt")')"
 if [[ ! -f "$PYGAME_LICENSE" ]]; then
     echo "Pygame LGPL notice was not found in the selected macOS wheel: $PYGAME_LICENSE" >&2
     exit 1

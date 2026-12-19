@@ -36,6 +36,11 @@ def test_native_build_scripts_fail_before_followup_steps():
     assert "if ! bash packaging/macos/build.sh" in WORKFLOW
 
 
+def test_license_lookup_suppresses_pygame_import_prompt():
+    assert "PYGAME_HIDE_SUPPORT_PROMPT" in WINDOWS_BUILD
+    assert "PYGAME_HIDE_SUPPORT_PROMPT" in MACOS_BUILD
+
+
 def test_workflow_rejects_missing_or_stale_windows_artifacts_before_smoke():
     assert "-Clean" in WORKFLOW
     assert '$zipFiles.Count -ne 1' in WORKFLOW

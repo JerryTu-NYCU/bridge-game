@@ -117,7 +117,7 @@ Copy-Item -LiteralPath (Join-Path $PackagingRoot "THIRD_PARTY_NOTICES.txt") -Des
 Copy-Item -LiteralPath $BuildInfoPath -Destination (Join-Path $BundleRoot "BUILD_INFO.txt") -Force
 $LicenseDirectory = Join-Path $BundleRoot "LICENSES"
 New-Item -ItemType Directory -Force -Path $LicenseDirectory | Out-Null
-$PygameLicensePath = (& $PythonCommand @PythonPrefix -c "import pathlib, pygame; print(pathlib.Path(pygame.__file__).parent / 'docs' / 'generated' / 'LGPL.txt')").Trim()
+$PygameLicensePath = (& $PythonCommand @PythonPrefix -c "import os; os.environ['PYGAME_HIDE_SUPPORT_PROMPT'] = '1'; import pathlib, pygame; print(pathlib.Path(pygame.__file__).parent / 'docs' / 'generated' / 'LGPL.txt')").Trim()
 if (-not (Test-Path $PygameLicensePath -PathType Leaf)) {
     throw "Pygame LGPL notice was not found in the selected Windows wheel: $PygameLicensePath"
 }
