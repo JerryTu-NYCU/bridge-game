@@ -74,7 +74,7 @@ def validate_bundle(bundle: str | Path, platform_name: str) -> list[str]:
         else bundle_path / "Contents" / "MacOS" / "BridgeGame"
     )
     if not executable.is_file():
-        errors.append(f"missing executable: {executable.relative_to(runtime_root)}")
+        errors.append(f"missing executable: {executable.relative_to(bundle_path)}")
 
     for name in FORBIDDEN_NAMES:
         if (runtime_root / name).exists():

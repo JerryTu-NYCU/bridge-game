@@ -7,11 +7,13 @@ boundary; no fake engine or offline rules are introduced here.
 
 import json
 import os
+from pathlib import Path
 import time
 
 import pygame
 
 from bridge_game.gui.app import build_argument_parser
+from bridge_game.gui import platform_paths
 from bridge_game.gui.scenes.shell import (
     ConnectingScene,
     GameResultScene,
@@ -124,8 +126,32 @@ def test_session_cleanup_is_idempotent_without_global_process_exit():
     assert session.server is None and session.client is None and session.bot_thread is None
 
 
-def test_gui_settings_path_is_not_inside_repository_by_default(monkeypatch):
+def test_gui_settings_path_is_platform_specific_and_outside_repository_by_default(monkeypatch, tmp_path):
     monkeypatch.delenv("BRIDGE_GAME_SETTINGS_PATH", raising=False)
-    path = SettingsStore().path
+    monkeypatch.setattr(platform_paths.Path, "home", staticmethod(lambda: tmp_path / "home"))
+    for name in ("LOCALAPPDATA", "APPDATA", "XDG_CONFIG_HOME", "XDG_STATE_HOME"):
+        monkeypatch.delenv(name, raising=False)
+
+    platform = platform_paths.platform_name()
+    if platform == "windows":
+        user_root = tmp_path / "LocalAppData"
+        monkeypatch.setenv("LOCALAPPDATA", str(user_root))
+        expected = user_root / "BridgeGame" / "settings.json"
+    elif platform == "macos":
+        expected = tmp_path / "home" / "Library" / "Application Support" / "BridgeGame" / "settings.json"
+    else:
+        user_root = tmp_path / "XDGConfig"
+        monkeypatch.setenv("XDG_CONFIG_HOME", str(user_root))
+        expected = user_root / "bridge_game" / "settings.json"
+
+    path = SettingsStore().path.resolve()
+    repository = Path(__file__).resolve().parents[1]
+    assert path == expected.resolve()
     assert path.name == "settings.json"
-    assert path.parent.name == "bridge_game"
+    assert repository not in path.parents
+
+
+def test_gui_settings_path_explicit_override_is_exact(monkeypatch, tmp_path):
+    explicit = tmp_path / "override" / "settings.json"
+    monkeypatch.setenv("BRIDGE_GAME_SETTINGS_PATH", str(explicit))
+    assert SettingsStore().path == explicit

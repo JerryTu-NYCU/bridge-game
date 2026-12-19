@@ -11,12 +11,15 @@ $PackagingRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
 $ProjectRoot = (Resolve-Path (Join-Path $PackagingRoot "..\..")).Path
 $Validator = Join-Path $ProjectRoot "packaging\common\runtime_validate.py"
 if (-not $Python) { $Python = (Get-Command python.exe -ErrorAction Stop).Source }
-$TempRoot = ""
+$ExtractRoot = ""
+$SmokeRoot = ""
+$LocationPushed = $false
+try {
 if ($ZipPath) {
-    $TempRoot = Join-Path ([System.IO.Path]::GetTempPath()) ("BridgeGame-smoke-" + [Guid]::NewGuid().ToString("N"))
-    New-Item -ItemType Directory -Force -Path $TempRoot | Out-Null
-    Expand-Archive -LiteralPath (Resolve-Path $ZipPath).Path -DestinationPath $TempRoot
-    $BundlePath = $TempRoot
+    $ExtractRoot = Join-Path ([System.IO.Path]::GetTempPath()) ("BridgeGame-extract-" + [Guid]::NewGuid().ToString("N"))
+    New-Item -ItemType Directory -Force -Path $ExtractRoot | Out-Null
+    Expand-Archive -LiteralPath (Resolve-Path $ZipPath).Path -DestinationPath $ExtractRoot
+    $BundlePath = $ExtractRoot
 }
 if (-not $BundlePath) {
     $BundlePath = Join-Path $PackagingRoot "dist\BridgeGame"
@@ -54,11 +57,11 @@ foreach ($Name in $Forbidden) {
     }
 }
 
-$TempRoot = Join-Path ([System.IO.Path]::GetTempPath()) ("BridgeGame-smoke-" + [Guid]::NewGuid().ToString("N"))
-New-Item -ItemType Directory -Force -Path $TempRoot | Out-Null
-$Screenshot = Join-Path $TempRoot "menu.png"
-try {
-    Push-Location $TempRoot
+$SmokeRoot = Join-Path ([System.IO.Path]::GetTempPath()) ("BridgeGame-smoke-" + [Guid]::NewGuid().ToString("N"))
+New-Item -ItemType Directory -Force -Path $SmokeRoot | Out-Null
+$Screenshot = Join-Path $SmokeRoot "menu.png"
+    Push-Location $SmokeRoot
+    $LocationPushed = $true
     & $Executable --menu --headless --screenshot $Screenshot
     if ($LASTEXITCODE -ne 0) {
         throw "BridgeGame.exe returned exit code $LASTEXITCODE during menu smoke test."
@@ -69,8 +72,9 @@ try {
     & $Python $Validator --bundle $BundlePath --platform windows
     if ($LASTEXITCODE -ne 0) { throw "Frozen bundle resource validation failed." }
 } finally {
-    Pop-Location
-    if ($TempRoot -and (Test-Path $TempRoot)) { Remove-Item -LiteralPath $TempRoot -Recurse -Force }
+    if ($LocationPushed) { Pop-Location }
+    if ($SmokeRoot -and (Test-Path $SmokeRoot)) { Remove-Item -LiteralPath $SmokeRoot -Recurse -Force }
+    if ($ExtractRoot -and (Test-Path $ExtractRoot)) { Remove-Item -LiteralPath $ExtractRoot -Recurse -Force }
 }
 
 Write-Host "Smoke test passed from a separate working directory: $BundlePath"
