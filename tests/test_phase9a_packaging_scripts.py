@@ -6,6 +6,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 WINDOWS_BUILD = (ROOT / "packaging/windows/build.ps1").read_text(encoding="utf-8")
 MACOS_BUILD = (ROOT / "packaging/macos/build.sh").read_text(encoding="utf-8")
+WINDOWS_SPEC = (ROOT / "packaging/windows/BridgeGame.spec").read_text(encoding="utf-8")
+MACOS_SPEC = (ROOT / "packaging/macos/BridgeGame.spec").read_text(encoding="utf-8")
 WINDOWS_SMOKE = (ROOT / "packaging/windows/smoke_test.ps1").read_text(encoding="utf-8")
 MACOS_SMOKE = (ROOT / "packaging/macos/smoke_test.sh").read_text(encoding="utf-8")
 WORKFLOW = (ROOT / ".github/workflows/build-release.yml").read_text(encoding="utf-8")
@@ -17,6 +19,13 @@ def test_spec_mode_uses_only_valid_output_arguments():
         assert "--distpath" in script
         assert "--workpath" in script
         assert '"$SPEC_PATH"' in script or "$SpecPath" in script
+
+
+def test_specs_use_pyinstaller_spec_global_instead_of_undefined_file():
+    for spec in (WINDOWS_SPEC, MACOS_SPEC):
+        assert "SPEC_FILE = Path(SPEC).resolve()" in spec
+        assert "__file__" not in spec
+        assert "PROJECT_ROOT = SPEC_FILE.parents[2]" in spec
 
 
 def test_native_build_scripts_fail_before_followup_steps():

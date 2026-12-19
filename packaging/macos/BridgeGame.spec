@@ -7,9 +7,10 @@ import os
 from PyInstaller.utils.hooks import collect_data_files, collect_submodules
 
 
-PROJECT_ROOT = Path(__file__).resolve().parents[2]
+SPEC_FILE = Path(SPEC).resolve()
+PACKAGING_ROOT = SPEC_FILE.parent
+PROJECT_ROOT = SPEC_FILE.parents[2]
 ASSET_ROOT = PROJECT_ROOT / "assets"
-PACKAGING_ROOT = Path(__file__).resolve().parent
 COMMON_ROOT = PACKAGING_ROOT.parent / "common"
 PLAYING_GUIDE = PROJECT_ROOT / "packaging" / "windows" / "PLAYING_GUIDE.txt"
 NOTICES = PROJECT_ROOT / "packaging" / "windows" / "THIRD_PARTY_NOTICES.txt"

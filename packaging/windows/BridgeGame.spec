@@ -8,11 +8,13 @@ import os
 from PyInstaller.utils.hooks import collect_data_files, collect_submodules
 
 
-PROJECT_ROOT = Path(__file__).resolve().parents[2]
+SPEC_FILE = Path(SPEC).resolve()
+PACKAGING_ROOT = SPEC_FILE.parent
+PROJECT_ROOT = SPEC_FILE.parents[2]
 ASSET_ROOT = PROJECT_ROOT / "assets"
-PLAYING_GUIDE = Path(__file__).resolve().parent / "PLAYING_GUIDE.txt"
-NOTICES = Path(__file__).resolve().parent / "THIRD_PARTY_NOTICES.txt"
-IMAGEIO_LICENSE = Path(__file__).resolve().parent / "licenses" / "imageio-ffmpeg-BSD-2-Clause.txt"
+PLAYING_GUIDE = PACKAGING_ROOT / "PLAYING_GUIDE.txt"
+NOTICES = PACKAGING_ROOT / "THIRD_PARTY_NOTICES.txt"
+IMAGEIO_LICENSE = PACKAGING_ROOT / "licenses" / "imageio-ffmpeg-BSD-2-Clause.txt"
 BUILD_INFO = os.environ.get("BRIDGE_GAME_BUILD_INFO")
 
 if not ASSET_ROOT.is_dir():
