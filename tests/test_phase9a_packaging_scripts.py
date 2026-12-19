@@ -101,6 +101,9 @@ def test_smoke_scripts_fail_clearly_for_missing_zip():
     assert 'ZIP artifact was not found: $ZIP_PATH' in MACOS_SMOKE
     assert "function Remove-TemporaryDirectory" in WINDOWS_SMOKE
     assert "Start-Sleep -Milliseconds 500" in WINDOWS_SMOKE
+    assert "Start-Process -FilePath $Executable" in WINDOWS_SMOKE
+    assert "-Wait -PassThru -NoNewWindow" in WINDOWS_SMOKE
+    assert "$SmokeProcess.ExitCode" in WINDOWS_SMOKE
 
 
 def test_windows_bundle_contract_uses_pyinstaller_internal_root():

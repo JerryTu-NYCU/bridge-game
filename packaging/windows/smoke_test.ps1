@@ -89,15 +89,26 @@ New-Item -ItemType Directory -Force -Path $SmokeRoot | Out-Null
 $Screenshot = Join-Path $SmokeRoot "menu.png"
     Push-Location $SmokeRoot
     $LocationPushed = $true
-    & $Executable --menu --headless --screenshot $Screenshot
-    if ($LASTEXITCODE -ne 0) {
-        throw "BridgeGame.exe returned exit code $LASTEXITCODE during menu smoke test."
+    $SmokeProcess = Start-Process -FilePath $Executable -ArgumentList @(
+        "--menu",
+        "--headless",
+        "--screenshot",
+        $Screenshot
+    ) -WorkingDirectory $SmokeRoot -Wait -PassThru -NoNewWindow
+    if ($SmokeProcess.ExitCode -ne 0) {
+        throw "BridgeGame.exe returned exit code $($SmokeProcess.ExitCode) during menu smoke test."
     }
     if (-not (Test-Path $Screenshot -PathType Leaf)) {
         throw "Menu smoke test did not produce a screenshot."
     }
-    & $Python $Validator --bundle $BundlePath --platform windows
-    if ($LASTEXITCODE -ne 0) { throw "Frozen bundle resource validation failed." }
+    $ValidatorProcess = Start-Process -FilePath $Python -ArgumentList @(
+        $Validator,
+        "--bundle",
+        $BundlePath,
+        "--platform",
+        "windows"
+    ) -WorkingDirectory $ProjectRoot -Wait -PassThru -NoNewWindow
+    if ($ValidatorProcess.ExitCode -ne 0) { throw "Frozen bundle resource validation failed with exit code $($ValidatorProcess.ExitCode)." }
 } finally {
     if ($LocationPushed) { Pop-Location }
     Remove-TemporaryDirectory $SmokeRoot
