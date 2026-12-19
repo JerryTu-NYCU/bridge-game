@@ -28,6 +28,14 @@ def test_specs_use_pyinstaller_spec_global_instead_of_undefined_file():
         assert "PROJECT_ROOT = SPEC_FILE.parents[2]" in spec
 
 
+def test_specs_map_each_asset_to_the_runtime_assets_directory():
+    for spec in (WINDOWS_SPEC, MACOS_SPEC):
+        assert "def collect_asset_files(asset_root: Path)" in spec
+        assert "path.relative_to(asset_root).parent" in spec
+        assert '(Path("assets") / path.relative_to(asset_root).parent).as_posix()' in spec
+        assert "*collect_asset_files(ASSET_ROOT)" in spec
+
+
 def test_native_build_scripts_fail_before_followup_steps():
     assert "$ErrorActionPreference = \"Stop\"" in WINDOWS_BUILD
     assert "if ($LASTEXITCODE -ne 0)" in WINDOWS_BUILD

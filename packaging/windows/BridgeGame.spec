@@ -27,8 +27,19 @@ if not PLAYING_GUIDE.is_file() or not NOTICES.is_file() or not IMAGEIO_LICENSE.i
     raise RuntimeError("Release documentation is missing from packaging/windows")
 
 
+def collect_asset_files(asset_root: Path) -> list[tuple[str, str]]:
+    return [
+        (
+            str(path),
+            (Path("assets") / path.relative_to(asset_root).parent).as_posix(),
+        )
+        for path in asset_root.rglob("*")
+        if path.is_file()
+    ]
+
+
 datas = [
-    (str(ASSET_ROOT), "assets"),
+    *collect_asset_files(ASSET_ROOT),
     (str(PLAYING_GUIDE), "."),
     (str(NOTICES), "."),
     (str(IMAGEIO_LICENSE), "LICENSES"),

@@ -31,8 +31,20 @@ for required in (
 if BUILD_INFO and not Path(BUILD_INFO).is_file():
     raise RuntimeError(f"Build metadata not found: {BUILD_INFO}")
 
+
+def collect_asset_files(asset_root: Path) -> list[tuple[str, str]]:
+    return [
+        (
+            str(path),
+            (Path("assets") / path.relative_to(asset_root).parent).as_posix(),
+        )
+        for path in asset_root.rglob("*")
+        if path.is_file()
+    ]
+
+
 datas = [
-    (str(ASSET_ROOT), "assets"),
+    *collect_asset_files(ASSET_ROOT),
     (str(PLAYING_GUIDE), "."),
     (str(NOTICES), "."),
     (str(IMAGEIO_LICENSE), "LICENSES"),
