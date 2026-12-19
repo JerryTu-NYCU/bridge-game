@@ -91,6 +91,8 @@ def test_workflow_rejects_missing_or_stale_macos_artifacts_before_smoke():
     assert '$(basename "$zip_path")" != "$expected_name"' in WORKFLOW
     assert '[[ ! -f "$checksum_path" ]]' in WORKFLOW
     assert '--zip "$zip_path"' in WORKFLOW
+    assert 'actual_hash="$(shasum -a 256 "$zip_path" | awk' in WORKFLOW
+    assert 'macOS checksum mismatch' in WORKFLOW
     assert "find packaging/macos/release -maxdepth 1 -name '*.zip' -print -quit" not in WORKFLOW
 
 
