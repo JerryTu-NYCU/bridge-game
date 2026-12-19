@@ -1,0 +1,43 @@
+《來橋一下》Windows 測試包第三方 notices
+
+Runtime dependencies
+--------------------
+pygame 2.6.1
+  License: GNU Lesser General Public License, version 2.1 or later.
+  Project: https://www.pygame.org/
+  The Pygame distribution includes its own LGPL notice; retain that notice
+  with the bundled runtime when redistributing this package. The build script
+  copies it to LICENSES/pygame-LGPL.txt.
+
+imageio-ffmpeg 0.8.2
+  License: BSD 2-Clause.
+  Project: https://github.com/imageio/imageio-ffmpeg
+  The platform FFmpeg executable is supplied by the imageio-ffmpeg wheel and
+  remains subject to the notices distributed with that wheel. The BSD-2-Clause
+  text is included at LICENSES/imageio-ffmpeg-BSD-2-Clause.txt.
+
+Build tool
+----------
+PyInstaller 6.22.3 is a build-time dependency.  Its bootloader and license
+terms are documented at https://pyinstaller.org/ and must be retained for a
+redistributed frozen application.
+
+Bundled font
+------------
+Noto Sans CJK TC Regular
+  Source: https://github.com/notofonts/noto-cjk
+  License: SIL Open Font License, version 1.1.
+  The exact font and license text are included under assets/fonts/.
+
+Project assets
+--------------
+The PNG, OGG, WAV and MP4 files under assets/ are the user-provided
+《來橋一下》 Phase 8F resource set.  Refer to the repository's
+art_import_v2/README.md for the stated source and redistribution status.
+No anime source media, character voice, skill-specific animation or skill SFX
+is included by this packaging configuration.
+
+Before public redistribution, confirm that the exact Windows wheel metadata,
+FFmpeg notices, Pygame notices, and user-provided asset permissions are
+included in the release package.  This file is an attribution checklist, not
+a substitute for those original license texts.

@@ -71,7 +71,8 @@ def default_settings_path():
     if explicit:
         return Path(explicit)
     if os.name == "nt":
-        root = Path(os.environ.get("APPDATA", Path.home() / "AppData" / "Roaming"))
+        root_value = os.environ.get("LOCALAPPDATA") or os.environ.get("APPDATA")
+        root = Path(root_value) if root_value else Path.home() / "AppData" / "Local"
     else:
         root = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config"))
     return root / "bridge_game" / "settings.json"

@@ -1,0 +1,62 @@
+param(
+    [string]$BundlePath = ""
+)
+
+$ErrorActionPreference = "Stop"
+Set-StrictMode -Version Latest
+
+$PackagingRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
+if (-not $BundlePath) {
+    $BundlePath = Join-Path $PackagingRoot "dist\BridgeGame"
+}
+$BundlePath = (Resolve-Path $BundlePath).Path
+$Executable = Join-Path $BundlePath "BridgeGame.exe"
+$RequiredFiles = @(
+    "BridgeGame.exe",
+    "assets\manifest.json",
+    "assets\fonts\NotoSansCJKtc-Regular.otf",
+    "assets\fonts\OFL-1.1.txt",
+    "assets\logo.png",
+    "assets\backgrounds\menu.png",
+    "assets\backgrounds\menu_loop.mp4",
+    "assets\backgrounds\table.png",
+    "assets\audio\music\menu_ambient.ogg",
+    "assets\audio\sfx\button_click.wav",
+    "PLAYING_GUIDE.txt",
+    "THIRD_PARTY_NOTICES.txt",
+    "BUILD_INFO.txt",
+    "LICENSES\pygame-LGPL.txt",
+    "LICENSES\imageio-ffmpeg-BSD-2-Clause.txt"
+)
+foreach ($RelativePath in $RequiredFiles) {
+    $Path = Join-Path $BundlePath $RelativePath
+    if (-not (Test-Path $Path -PathType Leaf)) {
+        throw "Missing release file: $RelativePath"
+    }
+}
+
+$Forbidden = @("tests", "artifacts", ".git", ".venv", "art_import_v2")
+foreach ($Name in $Forbidden) {
+    if (Test-Path (Join-Path $BundlePath $Name)) {
+        throw "Development-only content was included: $Name"
+    }
+}
+
+$TempRoot = Join-Path ([System.IO.Path]::GetTempPath()) ("BridgeGame-smoke-" + [Guid]::NewGuid().ToString("N"))
+New-Item -ItemType Directory -Force -Path $TempRoot | Out-Null
+$Screenshot = Join-Path $TempRoot "menu.png"
+try {
+    Push-Location $TempRoot
+    & $Executable --menu --headless --screenshot $Screenshot
+    if ($LASTEXITCODE -ne 0) {
+        throw "BridgeGame.exe returned exit code $LASTEXITCODE during menu smoke test."
+    }
+    if (-not (Test-Path $Screenshot -PathType Leaf)) {
+        throw "Menu smoke test did not produce a screenshot."
+    }
+} finally {
+    Pop-Location
+    if (Test-Path $TempRoot) { Remove-Item -LiteralPath $TempRoot -Recurse -Force }
+}
+
+Write-Host "Smoke test passed from a separate working directory: $BundlePath"

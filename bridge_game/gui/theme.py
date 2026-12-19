@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 import os
 from pathlib import Path
+import sys
 
 
 LOGICAL_SIZE = (1280, 720)
@@ -43,9 +44,23 @@ class Theme(DesignTokens):
     assets: object = None
 
 
-def _candidate_font_paths():
+def _bundled_font_paths(assets=None):
+    candidates = []
+    if assets is not None:
+        path = getattr(assets, "font_path", lambda: None)()
+        if path is not None:
+            candidates.append(path)
+    frozen_root = getattr(sys, "_MEIPASS", None)
+    if frozen_root:
+        candidates.append(Path(frozen_root) / "assets" / "fonts" / "NotoSansCJKtc-Regular.otf")
+    candidates.append(Path(__file__).resolve().parents[2] / "assets" / "fonts" / "NotoSansCJKtc-Regular.otf")
+    return tuple(candidates)
+
+
+def _candidate_font_paths(assets=None):
     return (
         os.environ.get("BRIDGE_GAME_FONT"),
+        *_bundled_font_paths(assets),
         "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
         "/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc",
         "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc",
@@ -54,32 +69,45 @@ def _candidate_font_paths():
     )
 
 
-def resolve_font_path():
-    """Return a usable font path, preferring CJK-capable system fonts."""
-    for candidate in _candidate_font_paths():
+def resolve_font_path(assets=None):
+    """Return a usable path, preferring the bundled Traditional Chinese font."""
+    for candidate in _candidate_font_paths(assets):
         if candidate and Path(candidate).is_file():
-            return candidate
+            return str(candidate)
     return None
 
 
 class FontBook:
     """Small cached font factory shared by all GUI components."""
 
-    def __init__(self, pygame_module, path=None):
+    def __init__(self, pygame_module, path=None, assets=None):
         self.pygame = pygame_module
-        self.path = path or resolve_font_path()
+        self.path = path or resolve_font_path(assets)
         self._cache = {}
 
     def get(self, size, bold=False):
         key = (int(size), bool(bold))
         if key not in self._cache:
             if self.path:
-                self._cache[key] = self.pygame.font.Font(self.path, key[0])
+                try:
+                    self._cache[key] = self.pygame.font.Font(self.path, key[0])
+                except (OSError, RuntimeError, pygame_error(self.pygame)):
+                    self._cache[key] = self._system_font(key[0], key[1])
             else:
-                self._cache[key] = self.pygame.font.SysFont(
-                    ("dejavusans", "ubuntu", "sans"), key[0], bold=key[1]
-                )
+                self._cache[key] = self._system_font(key[0], key[1])
         return self._cache[key]
+
+    def _system_font(self, size, bold):
+        return self.pygame.font.SysFont(
+            ("microsoftjhenghei", "microsoftyahei", "notosanscjk", "dejavusans", "ubuntu", "sans"),
+            size,
+            bold=bold,
+        )
+
+
+def pygame_error(pygame_module):
+    """Return Pygame's error class without importing Pygame at module import."""
+    return getattr(pygame_module, "error", RuntimeError)
 
 
 def load_pygame(headless=False):

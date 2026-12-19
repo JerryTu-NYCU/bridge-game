@@ -10,7 +10,7 @@ core and later packaging/deployment phases must not be implemented prematurely.
 
 ## Current Development Phase
 
-Phase 0, Phase 1A, Phase 1B, Phase 1C, Phase 2, Phase 3, Phase 4A, Phase 4B, Phase 4C, Phase 5, Phase 5.1, Phase 5.2, Phase 5.3, Phase 6A, Phase 6B, Phase 7A-1, Phase 7A-2, Phase 7B-1, Phase 7B-2, Phase 7C, Phase 7D, Phase 8A, Phase 8A.1, Phase 8B, Phase 8C, Phase 8C.1, Phase 8D, Phase 8E, Phase 8F.1, Phase 8F.1.1, Phase 8F.1.2, Phase 8F.1.3, Phase 8F.1.4, Phase 8F.1.5, Phase 8F.1.6, Phase 8F.1.7, Phase 8F.1.8, Phase 8F.1.9, Phase 8F.1.10, Phase 8F.1.11, Phase 8F.1.12, Phase 8G.1, Phase 8G.2–8G.3, Phase 8F.2B–8F.2D/8F.3A–8F.3B, Phase 8F.2E, Phase 8F.2F, Phase 8F.4, Phase 8F.4.1, Phase 8H, and Phase 8H.1 are implemented. Phase 9 and later work have not started:
+Phase 0, Phase 1A, Phase 1B, Phase 1C, Phase 2, Phase 3, Phase 4A, Phase 4B, Phase 4C, Phase 5, Phase 5.1, Phase 5.2, Phase 5.3, Phase 6A, Phase 6B, Phase 7A-1, Phase 7A-2, Phase 7B-1, Phase 7B-2, Phase 7C, Phase 7D, Phase 8A, Phase 8A.1, Phase 8B, Phase 8C, Phase 8C.1, Phase 8D, Phase 8E, Phase 8F.1, Phase 8F.1.1, Phase 8F.1.2, Phase 8F.1.3, Phase 8F.1.4, Phase 8F.1.5, Phase 8F.1.6, Phase 8F.1.7, Phase 8F.1.8, Phase 8F.1.9, Phase 8F.1.10, Phase 8F.1.11, Phase 8F.1.12, Phase 8G.1, Phase 8G.2–8G.3, Phase 8F.2B–8F.2D/8F.3A–8F.3B, Phase 8F.2E, Phase 8F.2F, Phase 8F.4, Phase 8F.4.1, Phase 8H, Phase 8H.1, and Phase 9A.1 are implemented. Phase 9A native Windows build and validation are pending. Phase 9B and later work have not started:
 
 - Phase 0: repository baseline, requirements/runtime check, and documentation.
 - Phase 1A: deal reset, 52-card integrity checks, injectable randomness, and
@@ -230,6 +230,17 @@ Phase 0, Phase 1A, Phase 1B, Phase 1C, Phase 2, Phase 3, Phase 4A, Phase 4B, Pha
   frame-budget/request-identity regressions. Final acceptance is 20/20
   historical groups, 506 passed twice, 5/5 no-skill stress and 5/5 skills
   stress; no game rules, protocol fields, or PlayerView boundaries changed.
+- Phase 9A: added a Windows-native PyInstaller onedir/windowed specification,
+  PowerShell build and smoke-test scripts, release metadata, Traditional
+  Chinese player instructions, third-party notices, frozen asset resolution,
+  LocalAppData settings, and user-facing startup logging. The scripts reject
+  non-Windows/non-x64 builders and do not claim an EXE, ZIP, or Windows test
+  result until a native Windows run completes.
+- Phase 9A.1: added the official Noto Sans CJK TC Regular font and SIL OFL 1.1
+  license to `assets/fonts/`, registered it in the asset manifest, made the
+  bundled font the normal FontBook priority with safe system fallback, and
+  documented the WSL-to-Windows copy/build/smoke workflow. No Windows binary
+  has been produced in WSL.
 
 Current boundaries:
 
@@ -243,7 +254,7 @@ Current boundaries:
   shell and the Phase 8F.1.5–8F.1.10 full-felt/pile/feedback presentation;
   it still never owns authoritative game state or game rules.
 - No LAN discovery, authentication, reconnect protocol, game-state persistence,
-  spectator mode, or Phase 9 packaging is implemented. Phase 8E only persists
+  spectator mode, or Phase 9B/9C work is implemented. Phase 8E only persists
   local presentation settings; the current Phase 8F.2B–8F.2D/8F.3A–8F.3B
   integration is presentation-only and does not add formal game rules, skill
   media, or protocol changes. No system firewall,
@@ -409,7 +420,13 @@ API and per-player View; cross-computer LAN validation remains deferred.
 46. Phase 8H.1: GUI/TCP acceptance stability, measured draw profiling,
   request-aware test synchronization, and final regression audit (implemented;
   no rules, protocol, or network architecture changes).
-47. Phase 9: packaging, cross-computer LAN playtest, balancing, and polish.
+47. Phase 9A: Windows portable packaging preparation (implemented; native
+  Windows build and validation pending).
+48. Phase 9A.1: Windows build final preparation, bundled CJK font, and
+  operator documentation (implemented; native Windows build and validation
+  pending).
+49. Phase 9B: cross-computer LAN/Tailscale playtest (not started).
+50. Phase 9C: balancing and polish (not started).
 
 Do not implement later phases prematurely. V4.1 rules marked as pending
 confirmation must remain pending; do not silently turn recommendations into

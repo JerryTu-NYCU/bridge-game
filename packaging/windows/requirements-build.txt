@@ -1,0 +1,5 @@
+# Windows-native build environment only.  Do not add these to the normal
+# development requirements unless you are intentionally building a release.
+pygame==2.6.1
+imageio-ffmpeg==0.8.2
+pyinstaller==6.22.3

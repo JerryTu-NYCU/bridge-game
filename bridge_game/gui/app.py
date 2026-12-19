@@ -7,6 +7,7 @@ import platform
 import random
 import sys
 import threading
+import logging
 
 from bridge_game.gui.actions import (
     GuiActionController,
@@ -17,6 +18,7 @@ from bridge_game.gui.actions import (
 from bridge_game.gui.assets import AssetManager
 from bridge_game.gui.asset_preview import render_asset_sheet
 from bridge_game.gui.layout import Viewport
+from bridge_game.gui.logging_support import configure_gui_logging, report_startup_error
 from bridge_game.gui.media import AudioManager, VideoPlayer
 from bridge_game.gui.network import GuiNetworkSession
 from bridge_game.gui.preview import PREVIEW_NAMES, preview_view
@@ -97,8 +99,8 @@ def build_argument_parser():
 
 
 def create_scene(pygame_module, preview_name, window_size=LOGICAL_SIZE):
-    fonts = FontBook(pygame_module)
     assets = AssetManager(pygame_module)
+    fonts = FontBook(pygame_module, assets=assets)
     theme = Theme(font_book=fonts, assets=assets)
     scene = TableScene(pygame_module, theme, fonts)
     scene.set_view(preview_view(preview_name))
@@ -218,8 +220,9 @@ def run_asset_preview(args):
     pygame_module = load_pygame(headless=args.headless or bool(args.screenshot))
     pygame_module.init()
     try:
-        fonts = FontBook(pygame_module)
-        theme = Theme(font_book=fonts, assets=AssetManager(pygame_module))
+        assets = AssetManager(pygame_module)
+        fonts = FontBook(pygame_module, assets=assets)
+        theme = Theme(font_book=fonts, assets=assets)
         logical = render_asset_sheet(pygame_module, theme, args.asset_preview, LOGICAL_SIZE)
         if args.screenshot:
             output = Path(args.screenshot)
@@ -284,8 +287,8 @@ def run_application(args):
     settings = settings_store.load()
     window_size = (max(640, settings.window_width), max(360, settings.window_height))
     logical = pygame_module.Surface(LOGICAL_SIZE)
-    fonts = FontBook(pygame_module)
     assets = AssetManager(pygame_module)
+    fonts = FontBook(pygame_module, assets=assets)
     theme = Theme(font_book=fonts, assets=assets)
     audio = AudioManager(pygame_module, assets)
     audio.set_volumes(
@@ -509,11 +512,17 @@ def _submit_gui_intent(session, controller, scene, intent):
 
 
 def main(argv=None):
-    parser = build_argument_parser()
-    args = parser.parse_args(argv)
-    # Bare ``python -m bridge_game.gui`` is the supported player entry point.
-    # Legacy preview and network switches retain their existing behavior.
-    raw = sys.argv[1:] if argv is None else list(argv)
-    if not raw and not args.connect and not args.demo and not args.screenshot:
-        args.menu = True
-    return run(args)
+    log_path = configure_gui_logging()
+    try:
+        parser = build_argument_parser()
+        args = parser.parse_args(argv)
+        # Bare ``python -m bridge_game.gui`` is the supported player entry point.
+        # Legacy preview and network switches retain their existing behavior.
+        raw = sys.argv[1:] if argv is None else list(argv)
+        if not raw and not args.connect and not args.demo and not args.screenshot:
+            args.menu = True
+        return run(args)
+    except Exception as error:
+        logging.getLogger(__name__).exception("GUI startup failed")
+        report_startup_error(error, log_path)
+        return 1

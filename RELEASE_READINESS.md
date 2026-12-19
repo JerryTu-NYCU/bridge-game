@@ -86,8 +86,10 @@ GUI animation behavior remains available whenever an animation is active.
 ## Current release status
 
 The Python/Pygame prototype is stable for the tested localhost and controlled
-delivery-delay scenarios. Cross-computer LAN/Tailscale play, Windows packaging,
-bundled CJK fonts, and clean Windows SDL/audio/video validation remain pending.
+delivery-delay scenarios. Cross-computer LAN/Tailscale play, native Windows
+packaging, and clean Windows SDL/audio/video validation remain pending. The
+official Noto Sans CJK TC Regular font and its SIL OFL 1.1 license are now
+bundled in `assets/fonts/` and covered by a Pygame glyph regression.
 The following remain intentionally paused: 25 skill-specific animations, skill
 SFX, character voices, anime video integration, and additional art. Existing
 music, base SFX, generic animations, and operation guidance remain.
@@ -98,15 +100,15 @@ The existing audit found cwd-independent AssetManager paths, platform-specific
 settings locations, IPv4/hostname validation, and static media fallback. A
 future distribution still needs a bundled interpreter, package/assets/manifest,
 an authorized CJK font, optional `imageio-ffmpeg` handling, writable settings
-and log paths, and clean Windows validation. Runtime assets are about 10MB and
+and log paths, and clean Windows validation. Runtime assets are about 26MB,
+including the bundled CJK font, and
 `art_import_v2` about 12MB; source assets remain intentionally preserved.
 
-## Phase 9A suggestion (not started)
+## Phase 9A follow-up validation (not completed here)
 
-Select and validate a Windows bundler, define frozen-app resource/settings/log
-boundaries, test from a non-repository working directory, verify Pygame/audio/
-font/video fallback and socket/thread cleanup on a clean Windows environment,
-and make an explicit licensed asset/size decision.
+Run the native Windows build and smoke test from `WINDOWS_BUILD_GUIDE.md`, then
+verify Pygame/audio/font/video fallback and socket/thread cleanup on a clean
+Windows environment. The WSL checkout cannot produce a Windows EXE.
 
 ## Phase 9B cross-network acceptance suggestion (not started)
 
@@ -116,5 +118,37 @@ trip latency separately. Also verify human idle time, join cancellation, room
 full/close, in-game disconnect, stale ActionResult/View behavior, normal exit,
 and Flash/private-query/secret-trap PlayerView isolation.
 
-Phase 8H.1 stops here. No commit, push, Windows packaging, Phase 9A work, new
-skill media, network redesign, or rule changes were performed.
+Phase 8H.1 stopped before packaging. No commit, push, Windows binary build,
+new skill media, network redesign, or rule changes were performed.
+
+## Phase 9A packaging preparation
+
+Phase 9A packaging configuration is now present under `packaging/windows/`:
+
+- `BridgeGame.spec` targets a native Windows x64 `onedir/windowed` build and
+  collects only the runtime package, `assets/`, the Windows
+  `imageio-ffmpeg` wheel data, and release notices/instructions.
+- `build.ps1` checks the native OS and architecture, records Git HEAD and dirty
+  state, builds `BridgeGame.exe`, creates the ZIP and SHA-256 sidecar, and
+  refuses to treat a non-Windows interpreter as a builder.
+- `smoke_test.ps1` checks representative resources and launches the bundle from
+  a separate working directory.
+- Frozen asset resolution, LocalAppData settings, and a user-writable log at
+  `%LOCALAPPDATA%\BridgeGame\logs\bridge_game.log` are supported by the GUI.
+
+The current WSL session contains Windows interop paths but cannot successfully
+invoke `powershell.exe` or Windows Python (`UtilBindVsockAnyPort` / exit 1), and
+there is no Linux PyInstaller in the project environment. Therefore this
+checkout has **not** produced or validated a Windows EXE/ZIP, and no ZIP size or
+checksum is reported. The repository now includes one official bundled CJK
+Regular font and its license; native Windows loading and smoke verification
+remain a release prerequisite.
+The first native Windows operator command is documented in
+`WINDOWS_BUILD_GUIDE.md`.
+
+The Phase 9A.1 source-side regression pass completed with 510 passed tests,
+`compileall -q bridge_game tests`, and `git diff --check`. The focused
+the packaging/runtime regression file passed 4 tests. Real localhost stress passed 3/3
+no-skill games and 3/3 skills-enabled games (12 rounds and 156 tricks per
+group, no timeout). These are Linux source/TCP results; they do not upgrade to
+Windows EXE validation.

@@ -1,0 +1,14 @@
+《來橋一下》Windows 測試版
+
+1. 解壓縮整個資料夾後，雙擊 BridgeGame.exe。
+2. 單人練習：主選單選「單人練習」，可選無技能、隨機功能牌或指定情境。
+3. 建立房間：選「建立房間」，把畫面顯示的實際 IPv4 與 Port 分享給同一私人網路的朋友。
+4. 加入房間：選「加入房間」，輸入房主的 IPv4／hostname 與 Port。
+5. 同網域連線：房主需允許 Windows Firewall 的私人網路連線；不要分享 0.0.0.0。
+6. 跨網域連線：請先在各電腦獨立安裝、登入並授權 Tailscale，再分享已確認的 Tailscale IPv4。
+7. 連線失敗：確認房主仍在 Lobby、地址與 Port 正確、Windows Firewall 允許私人網路，並用 PowerShell 的 Test-NetConnection 檢查。
+8. 本版本不支援斷線重連；遊戲中斷線後請重新建立 Session。
+9. 回報 Bug：附上 BUILD_INFO.txt、錯誤紀錄位置及重現步驟；不要附上私人手牌或私人功能牌資訊。
+
+設定及錯誤紀錄會寫入 Windows 的 LocalAppData\BridgeGame。
+遊戲不會自動關閉防火牆、開放路由器 Port、安裝 Tailscale 或公開 Internet Server。

@@ -11,6 +11,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 import json
 from pathlib import Path
+import sys
 from typing import Callable
 
 
@@ -32,7 +33,7 @@ class AssetManager:
 
     def __init__(self, pygame_module, root: str | Path | None = None, manifest: str | Path | None = None):
         self.pygame = pygame_module
-        self.root = Path(root) if root is not None else Path(__file__).resolve().parents[2] / "assets"
+        self.root = Path(root) if root is not None else default_asset_root()
         self.manifest_path = Path(manifest) if manifest is not None else self.root / "manifest.json"
         self._image_cache: dict[tuple[str, tuple[int, int] | None], object | None] = {}
         self._diagnosed: set[tuple[str, str, str]] = set()
@@ -75,6 +76,10 @@ class AssetManager:
     def path_for(self, key: str, *, skill_number: int | None = None, card: dict | None = None) -> Path | None:
         relative = self.relative_path(key, skill_number=skill_number, card=card)
         return self.root / relative if relative else None
+
+    def font_path(self, key: str = "font.traditional_chinese") -> Path | None:
+        """Return a registered font path for the shared GUI font service."""
+        return self.path_for(key)
 
     def load_image(
         self,
@@ -134,6 +139,16 @@ class AssetManager:
 
     def cache_size(self):
         return len(self._image_cache)
+
+
+def default_asset_root() -> Path:
+    """Resolve repository and PyInstaller onedir assets without using cwd."""
+    frozen_root = getattr(sys, "_MEIPASS", None)
+    if frozen_root:
+        bundled = Path(frozen_root) / "assets"
+        if bundled.is_dir():
+            return bundled
+    return Path(__file__).resolve().parents[2] / "assets"
 
 
 def pygame_error(pygame_module):

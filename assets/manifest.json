@@ -35,6 +35,8 @@
     "audio.sfx.card_play": "audio/sfx/card_play.wav",
     "audio.sfx.trick_collect": "audio/sfx/trick_collect.wav",
     "audio.skill": "audio/skills/skill_{skill_number:02d}.wav",
+    "font.traditional_chinese": "fonts/NotoSansCJKtc-Regular.otf",
+    "font.traditional_chinese.license": "fonts/OFL-1.1.txt",
     "ui.button.normal": "ui/buttons/menu_normal.png",
     "ui.button.hover": "ui/buttons/menu_hover.png",
     "ui.button.pressed": "ui/buttons/menu_pressed.png",

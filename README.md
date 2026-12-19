@@ -1,6 +1,6 @@
 # 來橋一下
 
-目前版本是四人、兩隊、四輪的《來橋一下》Bridge-inspired 遊戲，保留既有 Bidding、合約、跟牌、13 墩與自訂計分規則。Phase 0–5.3、6A、6B、7A-1、7A-2、7B-1、7B-2、7C 與 7D 核心稽核已完成；目前 25/25 種正式功能牌皆有 Server handler：01–25（第 13 號有三張實體卡，共 27 張）。Phase 8A/8A.1、8B、8C、8C.1、8D、8E、8F.1 及 8F.1.1–8F.1.12 GUI 工作已完成；Phase 8G.1 及 8G.2–8G.3 已完成網路可行性、安全邊界、端點診斷與延遲回歸；Phase 8F.2B–8F.2D、8F.3A–8F.3B 正式美術、媒體、發牌與結算演出，以及 Phase 8F.2E、8F.2F、8F.4、8F.4.1 的 GUI 回饋、叫牌資訊與操作引導已完成，尚未提供的技能專屬媒體除外。
+目前版本是四人、兩隊、四輪的《來橋一下》Bridge-inspired 遊戲，保留既有 Bidding、合約、跟牌、13 墩與自訂計分規則。Phase 0–5.3、6A、6B、7A-1、7A-2、7B-1、7B-2、7C 與 7D 核心稽核已完成；目前 25/25 種正式功能牌皆有 Server handler：01–25（第 13 號有三張實體卡，共 27 張）。Phase 8A/8A.1、8B、8C、8C.1、8D、8E、8F.1 及 8F.1.1–8F.1.12 GUI 工作已完成；Phase 8G.1 及 8G.2–8G.3 已完成網路可行性、安全邊界、端點診斷與延遲回歸；Phase 8F.2B–8F.2D、8F.3A–8F.3B 正式美術、媒體、發牌與結算演出，以及 Phase 8F.2E、8F.2F、8F.4、8F.4.1 的 GUI 回饋、叫牌資訊與操作引導已完成，尚未提供的技能專屬媒體除外。Phase 9A 已完成 Windows 原生打包設定與可重現腳本；目前仍未產生或驗證 Windows EXE/ZIP。
 
 ## 環境與安裝
 
@@ -18,7 +18,7 @@ python3 -m pip install -r requirements.txt
 
 本專案遊戲與 TCP prototype 只使用 Python standard-library；Pygame 供 GUI 使用。正式媒體層使用可選的 `imageio-ffmpeg` wheel 逐幀播放主選單 MP4；缺少它或解碼失敗時仍使用靜態背景 fallback。Phase 8E 的主選單、LAN 房間、單人練習、圖鑑、規則頁與設定頁仍只是既有 TCP Client／Server 的 GUI 入口，不擁有遊戲規則。Phase 8F.1.5–8F.4 的全畫面牌桌、贏墩牌堆、技能回饋、持續狀態與操作引導仍是 presentation layer，缺少素材時仍使用 vector fallback。
 
-若 Linux 沒有中文字型，請安裝 Noto CJK（例如 Ubuntu 的 `fonts-noto-cjk`），或以 `BRIDGE_GAME_FONT=/path/to/font.ttf` 指定可顯示繁中的字型。GUI 會依序尋找環境變數、常見 CJK 字型及 DejaVu fallback。
+正式資產已內建官方 Noto Sans CJK TC Regular 與 SIL OFL 1.1 授權檔，GUI 會優先使用內建字型；若檔案無法載入，才依序使用 `BRIDGE_GAME_FONT`、常見系統 CJK 字型及 DejaVu fallback。Windows 原生建置與驗證請見 `WINDOWS_BUILD_GUIDE.md`。
 
 ## 啟動遊戲
 
@@ -657,7 +657,8 @@ suite 為 67 passed，無技能 TCP stress 5/5、技能 TCP stress 5/5，詳情�
 完整診斷見 [`RELEASE_READINESS.md`](RELEASE_READINESS.md)。
 
 Windows EXE 尚未製作；跨電腦 LAN/Tailscale、Windows 實機 SDL／音效／字型／
-MP4 驗證仍待後續階段。Phase 9A 尚未開始。
+MP4 驗證仍待後續階段。Phase 9A 的 native-Windows 打包設定與操作說明見
+[`WINDOWS_BUILD_GUIDE.md`](WINDOWS_BUILD_GUIDE.md)；目前尚未產生或驗證 EXE/ZIP。
 
 Windows EXE 尚未製作；未來打包應隨包帶上程式、`assets/`、manifest、已授權
 字型與可選 media fallback，使玩家不需要 WSL、手動 Python、pip、Terminal 或
@@ -749,4 +750,4 @@ PlayerView 隱私隔離及既有 TCP protocol；未實作 Reconnect、房主轉�
 
 ## 開發規範
 
-請先閱讀 `AGENTS.md`。目前 Phase 4A LAN bind 準備、Phase 4B 開發用 Bot／Stress Test、Phase 4C Network Terminal 四方形牌桌、Phase 5 功能牌共用架構、Phase 6A–7D 技能效果、Phase 8A–8E GUI 應用程式入口、Phase 8F.1–8F.4 GUI 與正式素材整合、Phase 8G.1–8G.3 網路安全邊界／端點診斷／私人網路操作準備已完成。真正跨電腦 LAN 實測、身份驗證、重連、Windows 打包仍未完成。不可把 Bot 當成正式 AI 或 Reconnect，也不要開始 Phase 9。
+請先閱讀 `AGENTS.md`。目前 Phase 4A LAN bind 準備、Phase 4B 開發用 Bot／Stress Test、Phase 4C Network Terminal 四方形牌桌、Phase 5 功能牌共用架構、Phase 6A–7D 技能效果、Phase 8A–8E GUI 應用程式入口、Phase 8F.1–8F.4 GUI 與正式素材整合、Phase 8G.1–8G.3 網路安全邊界／端點診斷／私人網路操作準備，以及 Phase 9A Windows 打包設定已完成。真正跨電腦 LAN 實測、身份驗證、重連、Windows EXE 產生與實機驗證仍未完成。不可把 Bot 當成正式 AI 或 Reconnect，也不要開始 Phase 9B/9C。
