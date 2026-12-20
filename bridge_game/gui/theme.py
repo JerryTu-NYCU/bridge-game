@@ -1,12 +1,14 @@
 """Centralized visual theme and font handling for the Pygame client."""
 
 from dataclasses import dataclass
+import logging
 import os
 from pathlib import Path
 import sys
 
 
 LOGICAL_SIZE = (1280, 720)
+LOGGER = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -110,16 +112,108 @@ def pygame_error(pygame_module):
     return getattr(pygame_module, "error", RuntimeError)
 
 
+def configure_sdl_environment(headless=False):
+    """Configure SDL only for an explicitly requested headless process.
+
+    A frozen Windows process normally has neither ``DISPLAY`` nor
+    ``WAYLAND_DISPLAY``.  Treating that as evidence of headless execution
+    selects SDL's dummy video backend and leaves the application running
+    without a visible window.  Desktop mode therefore uses the native Windows
+    backend explicitly, while macOS/Linux retain SDL's normal backend choice.
+    The environment changes are process-local and are never written to the
+    user's system environment.
+    """
+    if headless:
+        os.environ["SDL_VIDEODRIVER"] = "dummy"
+        os.environ["SDL_AUDIODRIVER"] = "dummy"
+        return "dummy"
+
+    if sys.platform.startswith("win"):
+        os.environ["SDL_VIDEODRIVER"] = "windows"
+    elif os.environ.get("SDL_VIDEODRIVER", "").lower() == "dummy":
+        # Do not let a test/smoke-test setting leak into a real desktop run.
+        # An explicitly selected non-dummy driver remains untouched.
+        os.environ.pop("SDL_VIDEODRIVER", None)
+    if os.environ.get("SDL_AUDIODRIVER", "").lower() == "dummy":
+        os.environ.pop("SDL_AUDIODRIVER", None)
+    return os.environ.get("SDL_VIDEODRIVER")
+
+
 def load_pygame(headless=False):
-    """Import Pygame and make screenshot mode usable without a display."""
-    if headless and not os.environ.get("SDL_VIDEODRIVER"):
-        os.environ["SDL_VIDEODRIVER"] = "dummy"
-    elif (
-        not os.environ.get("SDL_VIDEODRIVER")
-        and not os.environ.get("DISPLAY")
-        and not os.environ.get("WAYLAND_DISPLAY")
-    ):
-        os.environ["SDL_VIDEODRIVER"] = "dummy"
+    """Import Pygame after selecting the requested SDL execution mode."""
+    configure_sdl_environment(headless=headless)
     import pygame
 
     return pygame
+
+
+def initialize_pygame(headless=False):
+    """Initialize Pygame and record the SDL display backend in the log."""
+    pygame_module = load_pygame(headless=headless)
+    requested_driver = os.environ.get("SDL_VIDEODRIVER", "<SDL default>")
+    LOGGER.info(
+        "GUI startup: frozen=%s headless=%s SDL_VIDEODRIVER=%s SDL_AUDIODRIVER=%s",
+        bool(getattr(sys, "frozen", False)),
+        bool(headless),
+        requested_driver,
+        os.environ.get("SDL_AUDIODRIVER", "<SDL default>"),
+    )
+    try:
+        pygame_module.init()
+        # pygame.init() normally initializes the display, but calling the
+        # subsystem explicitly makes the startup boundary observable and
+        # gives a deterministic failure before any music or scene starts.
+        if not pygame_module.display.get_init():
+            pygame_module.display.init()
+        actual_driver = pygame_module.display.get_driver()
+        LOGGER.info(
+            "SDL display initialized: result=success driver=%s display_initialized=%s",
+            actual_driver,
+            pygame_module.display.get_init(),
+        )
+    except Exception as error:
+        LOGGER.exception(
+            "SDL display initialized: result=failure requested_driver=%s",
+            requested_driver,
+        )
+        raise RuntimeError("SDL 顯示系統初始化失敗，無法啟動遊戲視窗") from error
+    return pygame_module
+
+
+def create_display_window(pygame_module, size, flags=0):
+    """Create a visible desktop window and log its native SDL dimensions."""
+    try:
+        window = pygame_module.display.set_mode(size, flags)
+    except Exception as error:
+        LOGGER.exception(
+            "SDL display window creation failed: requested_size=%sx%s driver=%s",
+            size[0],
+            size[1],
+            _display_driver(pygame_module),
+        )
+        raise RuntimeError("SDL 無法建立遊戲視窗，遊戲將停止啟動") from error
+    LOGGER.info(
+        "SDL display window created: size=%sx%s actual_size=%sx%s driver=%s",
+        size[0],
+        size[1],
+        window.get_width(),
+        window.get_height(),
+        _display_driver(pygame_module),
+    )
+    return window
+
+
+def log_first_frame(pygame_module, *, headless=False):
+    """Record the first completed presentation frame for startup diagnostics."""
+    LOGGER.info(
+        "First frame drawn: status=success headless=%s driver=%s",
+        bool(headless),
+        _display_driver(pygame_module),
+    )
+
+
+def _display_driver(pygame_module):
+    try:
+        return pygame_module.display.get_driver()
+    except Exception:
+        return "<unavailable>"

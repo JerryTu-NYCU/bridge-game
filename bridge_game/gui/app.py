@@ -29,7 +29,14 @@ from bridge_game.gui.scenes.shell import (
 )
 from bridge_game.gui.session import GuiGameSession
 from bridge_game.gui.settings import SettingsStore
-from bridge_game.gui.theme import FontBook, LOGICAL_SIZE, Theme, load_pygame
+from bridge_game.gui.theme import (
+    FontBook,
+    LOGICAL_SIZE,
+    Theme,
+    create_display_window,
+    initialize_pygame,
+    log_first_frame,
+)
 from bridge_game.network.server import GameServer
 from bridge_game.network.protocol import MessageType
 from bridge_game.testing.simulation import run_external_bots
@@ -133,8 +140,7 @@ def _window_caption(title="來橋一下", fallback="Bridge Game"):
 
 def render_frame(preview_name="normal", size=LOGICAL_SIZE, headless=True):
     """Render one actual Pygame frame and return the Surface for tests."""
-    pygame_module = load_pygame(headless=headless)
-    pygame_module.init()
+    pygame_module = initialize_pygame(headless=headless)
     try:
         logical = pygame_module.Surface(LOGICAL_SIZE)
         scene, _, _ = create_scene(pygame_module, preview_name, size)
@@ -145,8 +151,7 @@ def render_frame(preview_name="normal", size=LOGICAL_SIZE, headless=True):
 
 
 def save_preview(preview_name, path, size=LOGICAL_SIZE):
-    pygame_module = load_pygame(headless=True)
-    pygame_module.init()
+    pygame_module = initialize_pygame(headless=True)
     try:
         logical = pygame_module.Surface(LOGICAL_SIZE)
         scene, _, _ = create_scene(pygame_module, preview_name, size)
@@ -166,8 +171,8 @@ def run(args):
         return run_application(args)
     if args.connect or args.demo:
         return run_network(args)
-    pygame_module = load_pygame(headless=args.headless or bool(args.screenshot))
-    pygame_module.init()
+    headless = args.headless or bool(args.screenshot)
+    pygame_module = initialize_pygame(headless=headless)
     window_size = (max(640, args.width), max(360, args.height))
     logical = pygame_module.Surface(LOGICAL_SIZE)
     scene, _, viewport = create_scene(pygame_module, args.preview, window_size)
@@ -181,20 +186,22 @@ def run(args):
         output = Path(args.screenshot)
         output.parent.mkdir(parents=True, exist_ok=True)
         pygame_module.image.save(logical, output)
+        log_first_frame(pygame_module, headless=headless)
         pygame_module.quit()
         print(f"Saved GUI preview: {output}")
         return 0
-    window = pygame_module.display.set_mode(window_size, pygame_module.RESIZABLE)
+    window = create_display_window(pygame_module, window_size, pygame_module.RESIZABLE)
     pygame_module.display.set_caption(_window_caption("來橋一下 · 預覽", "Bridge Game · Preview"))
     clock = pygame_module.time.Clock()
     running = True
+    _first_frame_logged = False
     while running:
         for event in pygame_module.event.get():
             if event.type == pygame_module.QUIT:
                 running = False
             elif event.type == pygame_module.VIDEORESIZE:
                 window_size = (max(640, event.w), max(360, event.h))
-                window = pygame_module.display.set_mode(window_size, pygame_module.RESIZABLE)
+                window = create_display_window(pygame_module, window_size, pygame_module.RESIZABLE)
                 viewport = Viewport(window_size)
             elif event.type == pygame_module.KEYDOWN:
                 if event.key == pygame_module.K_ESCAPE:
@@ -210,6 +217,9 @@ def run(args):
         scene.draw(logical)
         _draw_scaled(pygame_module, window, logical, viewport)
         pygame_module.display.flip()
+        if not _first_frame_logged:
+            log_first_frame(pygame_module, headless=headless)
+            _first_frame_logged = True
         clock.tick(max(1, args.fps))
     pygame_module.quit()
     return 0
@@ -217,8 +227,8 @@ def run(args):
 
 def run_asset_preview(args):
     """Render an artist-facing sheet with the production card widgets."""
-    pygame_module = load_pygame(headless=args.headless or bool(args.screenshot))
-    pygame_module.init()
+    headless = args.headless or bool(args.screenshot)
+    pygame_module = initialize_pygame(headless=headless)
     try:
         assets = AssetManager(pygame_module)
         fonts = FontBook(pygame_module, assets=assets)
@@ -228,23 +238,28 @@ def run_asset_preview(args):
             output = Path(args.screenshot)
             output.parent.mkdir(parents=True, exist_ok=True)
             pygame_module.image.save(logical, output)
+            log_first_frame(pygame_module, headless=headless)
             print(f"Saved GUI asset preview: {output}")
             return 0
         window_size = (max(640, args.width), max(360, args.height))
-        window = pygame_module.display.set_mode(window_size, pygame_module.RESIZABLE)
+        window = create_display_window(pygame_module, window_size, pygame_module.RESIZABLE)
         viewport = Viewport(window_size)
         clock = pygame_module.time.Clock()
         running = True
+        _first_frame_logged = False
         while running:
             for event in pygame_module.event.get():
                 if event.type == pygame_module.QUIT:
                     running = False
                 elif event.type == pygame_module.VIDEORESIZE:
                     window_size = (max(640, event.w), max(360, event.h))
-                    window = pygame_module.display.set_mode(window_size, pygame_module.RESIZABLE)
+                    window = create_display_window(pygame_module, window_size, pygame_module.RESIZABLE)
                     viewport = Viewport(window_size)
             _draw_scaled(pygame_module, window, logical, viewport)
             pygame_module.display.flip()
+            if not _first_frame_logged:
+                log_first_frame(pygame_module, headless=headless)
+                _first_frame_logged = True
             clock.tick(max(1, args.fps))
         return 0
     finally:
@@ -281,8 +296,8 @@ def _window_size_from_event(event, fallback):
 
 def run_application(args):
     """Run the single-window Phase 8E application shell."""
-    pygame_module = load_pygame(headless=args.headless)
-    pygame_module.init()
+    headless = args.headless or bool(args.screenshot)
+    pygame_module = initialize_pygame(headless=headless)
     settings_store = SettingsStore()
     settings = settings_store.load()
     window_size = (max(640, settings.window_width), max(360, settings.window_height))
@@ -298,6 +313,7 @@ def run_application(args):
     )
     session = GuiGameSession()
     manager = None
+    window = None
     def make_table():
         table = TableScene(pygame_module, theme, fonts)
         table.set_animation_speed(settings.animation_speed)
@@ -317,23 +333,30 @@ def run_application(args):
             assets.path_for("background.menu.video"),
         ),
     }
-    manager = SceneManager(pygame_module, theme, fonts, context)
-    manager.switch(MainMenuScene)
-    if args.screenshot:
-        manager.draw(logical)
-        output = Path(args.screenshot)
-        output.parent.mkdir(parents=True, exist_ok=True)
-        pygame_module.image.save(logical, output)
-        manager.cleanup(); audio.shutdown(); pygame_module.quit()
-        print(f"Saved GUI menu: {output}")
-        return 0
-    window = pygame_module.display.set_mode(window_size, pygame_module.RESIZABLE)
-    pygame_module.display.set_caption(_window_caption())
-    clock = pygame_module.time.Clock()
-    viewport = Viewport(window_size)
-    if hasattr(pygame_module.key, "start_text_input"):
-        pygame_module.key.start_text_input()
     try:
+        # Create the actual desktop window before MainMenuScene.on_enter().
+        # That scene starts music, so a failed display must not leave an
+        # apparently running background process with audio only.
+        if not args.screenshot:
+            window = create_display_window(pygame_module, window_size, pygame_module.RESIZABLE)
+
+        manager = SceneManager(pygame_module, theme, fonts, context)
+        manager.switch(MainMenuScene)
+        if args.screenshot:
+            manager.draw(logical)
+            output = Path(args.screenshot)
+            output.parent.mkdir(parents=True, exist_ok=True)
+            pygame_module.image.save(logical, output)
+            log_first_frame(pygame_module, headless=headless)
+            print(f"Saved GUI menu: {output}")
+            return 0
+
+        pygame_module.display.set_caption(_window_caption())
+        clock = pygame_module.time.Clock()
+        viewport = Viewport(window_size)
+        if hasattr(pygame_module.key, "start_text_input"):
+            pygame_module.key.start_text_input()
+        _first_frame_logged = False
         resize_types = {pygame_module.VIDEORESIZE}
         if hasattr(pygame_module, "WINDOWRESIZED"):
             resize_types.add(pygame_module.WINDOWRESIZED)
@@ -343,7 +366,7 @@ def run_application(args):
                     manager.closed = True
                 elif raw_event.type in resize_types:
                     window_size = _window_size_from_event(raw_event, window_size)
-                    window = pygame_module.display.set_mode(window_size, pygame_module.RESIZABLE)
+                    window = create_display_window(pygame_module, window_size, pygame_module.RESIZABLE)
                     viewport = Viewport(window_size)
                 else:
                     manager.handle_event(_logical_event(pygame_module, raw_event, viewport))
@@ -351,14 +374,18 @@ def run_application(args):
             manager.draw(logical)
             _draw_scaled(pygame_module, window, logical, viewport)
             pygame_module.display.flip()
+            if not _first_frame_logged:
+                log_first_frame(pygame_module, headless=headless)
+                _first_frame_logged = True
             clock.tick(max(1, args.fps))
+        return 0
     finally:
         if hasattr(pygame_module.key, "stop_text_input"):
             pygame_module.key.stop_text_input()
-        manager.cleanup()
+        if manager is not None:
+            manager.cleanup()
         audio.shutdown()
         pygame_module.quit()
-    return 0
 
 
 def run_network(args):
@@ -367,13 +394,14 @@ def run_network(args):
         raise SystemExit("--screenshot only applies to offline previews")
     if args.demo and args.connect:
         raise SystemExit("--demo 與 --connect 只能擇一使用")
-    pygame_module = load_pygame(headless=args.headless)
-    pygame_module.init()
+    headless = bool(args.headless)
+    pygame_module = initialize_pygame(headless=headless)
     if args.debug_controls and hasattr(pygame_module.key, "start_text_input"):
         pygame_module.key.start_text_input()
     window_size = (max(640, args.width), max(360, args.height))
     logical = pygame_module.Surface(LOGICAL_SIZE)
     scene, theme, viewport = create_scene(pygame_module, "normal", window_size)
+    window = create_display_window(pygame_module, window_size, pygame_module.RESIZABLE)
     assets = theme.assets
     audio = AudioManager(pygame_module, assets)
     audio.play_music("audio.music.table")
@@ -423,10 +451,10 @@ def run_network(args):
             ).connect()
         controller = GuiActionController()
         key_previews = preview_key_map(pygame_module)
-        window = pygame_module.display.set_mode(window_size, pygame_module.RESIZABLE)
         pygame_module.display.set_caption(_window_caption())
         clock = pygame_module.time.Clock()
         running = True
+        _first_frame_logged = False
         rendered_view_key = None
         last_tick = pygame_module.time.get_ticks()
         while running:
@@ -460,7 +488,7 @@ def run_network(args):
                     running = False
                 elif event.type == pygame_module.VIDEORESIZE:
                     window_size = (max(640, event.w), max(360, event.h))
-                    window = pygame_module.display.set_mode(window_size, pygame_module.RESIZABLE)
+                    window = create_display_window(pygame_module, window_size, pygame_module.RESIZABLE)
                     viewport = Viewport(window_size)
                 elif event.type == pygame_module.KEYDOWN:
                     if event.key == pygame_module.K_ESCAPE:
@@ -491,6 +519,9 @@ def run_network(args):
             scene.draw(logical)
             _draw_scaled(pygame_module, window, logical, viewport)
             pygame_module.display.flip()
+            if not _first_frame_logged:
+                log_first_frame(pygame_module, headless=headless)
+                _first_frame_logged = True
             clock.tick(max(1, args.fps))
         return 0
     finally:
