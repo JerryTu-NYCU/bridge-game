@@ -30,6 +30,9 @@ htmlcov/
 preview_output/
 *.bak
 
+# Presentation files
+*.pptx
+
 # Environment variables / secrets
 .env
 .env.*
