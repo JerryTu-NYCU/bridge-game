@@ -23,7 +23,7 @@ def test_production_manifest_resolves_provided_assets_without_cwd_dependency():
         assert manager.path_for("background.menu.video").name == "menu_loop.mp4"
         assert manager.path_for("audio.music.menu").name == "menu_ambient.ogg"
         assert manager.path_for("ui.button.hover").name == "menu_hover.png"
-        assert manager.path_for("skill:15").parts[-2:] == ("skill_faces", "skill_15.png")
+        assert manager.path_for("skill:15").parts[-2:] == ("skill_pixel", "skill_15.png")
         assert manager.exists("playing:A:Hearts", card={"rank": 14, "suit": "Hearts"})
         assert manager.exists("skill:25")
         assert all(

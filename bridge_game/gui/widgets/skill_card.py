@@ -84,15 +84,21 @@ def skill_card_layout(fonts, rect, card):
         strength_font = fonts.get(strength_size, bold=True)
     title_height = len(title_lines) * title_font.get_linesize()
     star_height = strength_font.get_linesize()
-    title_zone_top = rect.y + int(rect.height * 0.27)
-    title_zone_height = max(1, int(rect.height * 0.40))
+    title_zone_top = rect.y + int(rect.height * 0.43)
+    title_zone_height = max(1, int(rect.height * 0.17))
     title_y = title_zone_top + max(0, (title_zone_height - title_height) // 2)
-    strength_y = max(title_y + title_height + 3, rect.y + int(rect.height * 0.70))
+    strength_y = rect.y + int(rect.height * 0.87)
     if strength_y + star_height > rect.bottom - 5:
         strength_y = rect.bottom - 5 - star_height
-    summary_lines = wrap_text(
-        fonts.get(11), card.get("effect_summary", "效果尚未開放"), content_width
-    )
+    summary_top = max(title_zone_top + title_zone_height, title_y + title_height + 2)
+    summary_font = fonts.get(max(8, min(18, round(rect.height * .045))))
+    summary = card.get("effect_summary", "效果尚未開放")
+    summary_lines = wrap_text(summary_font, summary, content_width)
+    for size in range(max(8, min(18, round(rect.height * .045))) - 1, 5, -1):
+        if len(summary_lines) * summary_font.get_linesize() <= strength_y - summary_top - 2:
+            break
+        summary_font = fonts.get(size)
+        summary_lines = wrap_text(summary_font, summary, content_width)
     return {
         "rect": rect,
         "content_width": content_width,
@@ -101,6 +107,8 @@ def skill_card_layout(fonts, rect, card):
         "title_lines": title_lines,
         "strength_line": strength_line,
         "summary_lines": summary_lines,
+        "summary_font": summary_font,
+        "summary_y": summary_top,
         "title_y": title_y,
         "strength_y": strength_y,
     }
@@ -118,6 +126,14 @@ def draw_skill_card(
     hovered=False,
 ):
     rect = fit_skill_card_rect(rect)
+    # Render small cards at a consistent resolution before scaling them down.
+    # This keeps the title and effect layout identical in the hand and gallery.
+    if rect.width < 320:
+        card_surface = pygame_module.Surface((320, 400), pygame_module.SRCALPHA)
+        draw_skill_card(card_surface, pygame_module, card_surface.get_rect(), theme, card,
+                        selected=selected, enabled=enabled, hovered=hovered)
+        surface.blit(pygame_module.transform.smoothscale(card_surface, rect.size), rect)
+        return
     layout = skill_card_layout(theme.font_book, rect, card)
     title_font = layout["title_font"]
     # The supplied metal frames are dark in both variants.  Keep the title
@@ -134,6 +150,19 @@ def draw_skill_card(
         border = theme.blue if hovered else theme.gold if selected else theme.border
         pygame_module.draw.rect(surface, fill, rect, border_radius=theme.card_radius)
         pygame_module.draw.rect(surface, border, rect, width=2, border_radius=theme.card_radius)
+    if assets is not None:
+        art_rect = pygame_module.Rect(0, 0, max(1, int(rect.width * .76)), max(1, int(rect.height * .37)))
+        art_rect.center = (rect.centerx, rect.y + int(rect.height * .235))
+        try:
+            illustration = assets.load_skill_illustration(int(card.get("skill_number")), art_rect.size)
+        except (TypeError, ValueError):
+            illustration = None
+        if illustration is not None:
+            surface.blit(illustration, art_rect)
+    # Keep the effect readable over any frame artwork.
+    text_panel = pygame_module.Rect(rect.x + 5, rect.y + int(rect.height * .42),
+                                    max(1, rect.width - 10), max(1, int(rect.height * .54)))
+    pygame_module.draw.rect(surface, (24, 22, 36), text_panel)
     y = layout["title_y"]
     for line in layout["title_lines"]:
         line_rect = layout["title_font"].render(line, True, title_color).get_rect(
@@ -141,6 +170,14 @@ def draw_skill_card(
         )
         surface.blit(layout["title_font"].render(line, True, title_color), line_rect)
         y += title_font.get_linesize()
+    y = layout["summary_y"]
+    for line in layout["summary_lines"]:
+        font = layout["summary_font"]
+        if y + font.get_linesize() > layout["strength_y"]:
+            break
+        image = font.render(line, True, theme.cream)
+        surface.blit(image, image.get_rect(centerx=rect.centerx, top=y))
+        y += font.get_linesize()
     strength_color = theme.gold if style == "gold" else theme.cream if style == "silver" else theme.muted
     strength_image = layout["strength_font"].render(layout["strength_line"], True, strength_color)
     surface.blit(strength_image, strength_image.get_rect(centerx=rect.centerx, top=layout["strength_y"]))

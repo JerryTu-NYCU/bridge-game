@@ -107,7 +107,7 @@ def test_all_25_skill_text_lines_fit_the_shared_card_width():
             assert len(layout["title_lines"]) <= 2
             assert all(title_font.size(line)[0] <= layout["content_width"] for line in layout["title_lines"])
             assert body_font.size(layout["strength_line"])[0] <= layout["content_width"]
-            assert all(body_font.size(line)[0] <= layout["content_width"] for line in layout["summary_lines"])
+            assert all(layout["summary_font"].size(line)[0] <= layout["content_width"] for line in layout["summary_lines"])
     finally:
         pygame.quit()
 
